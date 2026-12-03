@@ -1,0 +1,12 @@
+# Loom example configuration. Copy to config.yaml and adjust.
+# Secret values should be supplied via environment variables:
+#   LOOM_BACKEND_DSN=postgres://user:pass@host:5432/db
+
+listen: "127.0.0.1:5433"
+
+backend:
+  dsn: "${LOOM_BACKEND_DSN}"
+
+log:
+  level: "info"    # debug | info | warn | error
+  format: "text"   # json | text
