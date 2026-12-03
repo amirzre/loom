@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/amirzre/loom/internal/config"
+	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
 )
 
@@ -18,8 +21,8 @@ func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
-// run is the real entry point, separated from main so tests can call it
-// and inspect the exit code without calling os.Exit directly.
+// run is the real entry point, separated from main so the exit code is
+// deterministic and testable without calling os.Exit directly.
 func run(args []string) int {
 	if len(args) == 0 {
 		printUsage()
@@ -73,13 +76,72 @@ func cmdRun(args []string) int {
 		Format: logging.Format(cfg.Log.Format),
 	})
 
-	logger.Info("loom starting", "version", version, "listen", cfg.Listen)
+	backendAddr, err := cfg.Backend.Addr()
+	if err != nil {
+		logger.Error("invalid backend address", "err", err)
+		return 1
+	}
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+	dialTimeout := cfg.Proxy.DialTimeout.Duration
+	if dialTimeout == 0 {
+		dialTimeout = 5 * time.Second
+	}
+	shutdownTimeout := cfg.Proxy.ShutdownTimeout.Duration
+	if shutdownTimeout == 0 {
+		shutdownTimeout = 30 * time.Second
+	}
 
-	logger.Info("loom shutting down")
+	srv := core.NewServer(core.ServerConfig{
+		ListenAddr:      cfg.Listen,
+		BackendAddr:     backendAddr,
+		DialTimeout:     dialTimeout,
+		ShutdownTimeout: shutdownTimeout,
+	}, logger)
+
+	logger.Info("loom starting", "version", version, "listen", cfg.Listen, "backend", backendAddr)
+
+	serveErrC := make(chan error, 1)
+	listenCtx, stopListening := context.WithCancel(context.Background())
+
+	go func() { serveErrC <- srv.ListenAndServe(listenCtx) }()
+
+	sigC := make(chan os.Signal, 2)
+	signal.Notify(sigC, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case err := <-serveErrC:
+		stopListening()
+		if err != nil {
+			logger.Error("server exited unexpectedly", "err", err)
+			return 1
+		}
+		return 0
+
+	case sig := <-sigC:
+		logger.Info("signal received, shutting down",
+			"signal", sig,
+			"shutdown_timeout", shutdownTimeout,
+		)
+		stopListening()
+	}
+
+	shutCtx, cancelShut := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancelShut()
+
+	go func() {
+		select {
+		case sig := <-sigC:
+			logger.Warn("second signal received, forcing immediate shutdown", "signal", sig)
+			cancelShut()
+		case <-shutCtx.Done():
+		}
+	}()
+
+	if err := srv.Shutdown(shutCtx); err != nil {
+		logger.Warn("shutdown did not complete cleanly", "err", err)
+	}
+
+	logger.Info("loom stopped")
 	return 0
 }
 
