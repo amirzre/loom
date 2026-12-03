@@ -3,9 +3,12 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/amirzre/loom/internal/logging"
 	"go.yaml.in/yaml/v3"
@@ -14,10 +17,52 @@ import (
 // reEnvVar matches ${VAR_NAME} placeholders in the config file.
 var reEnvVar = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
+// Duration is a [time.Duration] that unmarshals from a human-readable YAML
+// string such as "30s", "5m", "1h30m". It satisfies [yaml.Unmarshaler].
+type Duration struct{ time.Duration }
+
+// UnmarshalYAML implements [yaml.Unmarshaler] for Duration.
+func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
+	parsed, err := time.ParseDuration(value.Value)
+	if err != nil {
+		return fmt.Errorf("config: invalid duration %q: %w", value.Value, err)
+	}
+	d.Duration = parsed
+	return nil
+}
+
 // BackendConfig holds connection settings for a single upstream database.
 type BackendConfig struct {
 	// DSN is the PostgreSQL connection string
 	DSN logging.Secret `yaml:"dsn"`
+}
+
+// Addr parses the DSN and returns the backend's TCP address as "host:port".
+func (b *BackendConfig) Addr() (string, error) {
+	u, err := url.Parse(string(b.DSN))
+	if err != nil {
+		return "", fmt.Errorf("config: parse backend DSN: %w", err)
+	}
+	host := u.Hostname()
+	port := u.Port()
+	if port == "" {
+		port = "5432"
+	}
+	if host == "" {
+		return "", fmt.Errorf("config: backend DSN missing host")
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+// ProxyConfig holds tunables for the proxy server itself.
+type ProxyConfig struct {
+	// ShutdownTimeout is how long Loom waits for in-flight client connections
+	// to finish naturally before force-closing them on SIGTERM.
+	// Defaults to 30s when zero or omitted.
+	ShutdownTimeout Duration `yaml:"shutdown_timeout"`
+	// DialTimeout is the maximum time to spend connecting to the backend
+	// for each new client connection. Defaults to 5s when zero or omitted.
+	DialTimeout Duration `yaml:"dial_timeout"`
 }
 
 // LogConfig controls structured log output.
@@ -37,6 +82,8 @@ type Config struct {
 	Backend BackendConfig `yaml:"backend"`
 	// Log controls structured log output.
 	Log LogConfig `yaml:"log"`
+	// Proxy holds proxy-level tunables (timeouts, etc.).
+	Proxy ProxyConfig `yaml:"proxy"`
 }
 
 // Load reads the YAML file at path, performs ${ENV_VAR} interpolation,

@@ -10,3 +10,7 @@ backend:
 log:
   level: "info"    # debug | info | warn | error
   format: "text"   # json | text
+
+proxy:
+  dial_timeout: "5s"       # max time to connect to the backend per client connection
+  shutdown_timeout: "30s"  # grace period on SIGTERM before force-closing connections
