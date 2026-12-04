@@ -12,6 +12,7 @@ import (
 	"github.com/amirzre/loom/internal/config"
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
+	"github.com/amirzre/loom/internal/postgres"
 )
 
 // version is the build version string.
@@ -91,11 +92,14 @@ func cmdRun(args []string) int {
 		shutdownTimeout = 30 * time.Second
 	}
 
+	adapter := postgres.NewAdapter(postgres.AdapterConfig{})
+
 	srv := core.NewServer(core.ServerConfig{
 		ListenAddr:      cfg.Listen,
 		BackendAddr:     backendAddr,
 		DialTimeout:     dialTimeout,
 		ShutdownTimeout: shutdownTimeout,
+		Adapter:         adapter,
 	}, logger)
 
 	logger.Info("loom starting", "version", version, "listen", cfg.Listen, "backend", backendAddr)

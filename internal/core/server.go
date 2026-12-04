@@ -15,15 +15,23 @@ import (
 type ServerConfig struct {
 	// ListenAddr is the TCP address to listen on, e.g. "127.0.0.1:5432".
 	ListenAddr string
+
 	// BackendAddr is the TCP address of the upstream server, e.g. "10.0.0.1:5432".
 	BackendAddr string
+
 	// DialTimeout is the maximum time to spend connecting to the backend
 	// for each new client connection. Defaults to 5s when zero.
 	DialTimeout time.Duration
+
 	// ShutdownTimeout is the maximum time to wait for active connections
 	// to close naturally before force-closing them during [Server.Shutdown].
 	// Defaults to 30s when zero.
 	ShutdownTimeout time.Duration
+
+	// Adapter is the engine-specific protocol adapter. When non-nil, Loom
+	// parses and understands the database wire protocol rather than piping
+	// raw bytes. When nil, the Phase 1 dumb byte-copy path is used.
+	Adapter Adapter
 }
 
 func (c ServerConfig) dialTimeout() time.Duration {
@@ -175,7 +183,9 @@ func (s *Server) forceCloseAll() {
 }
 
 // handleConn manages the full lifecycle of one proxied connection:
-// dial the backend, pipe bytes bidirectionally, then clean up.
+// dial the backend, set up the closer, then hand off to either the
+// protocol-aware path (when an Adapter is configured) or the dumb
+// byte-copy path.
 func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
 	defer s.wg.Done()
 	defer client.Close()
@@ -202,6 +212,46 @@ func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
 		s.mu.Unlock()
 	}()
 
+	if s.cfg.Adapter != nil {
+		s.serveProtocol(client, upstream, log)
+	} else {
+		s.serveRaw(client, upstream, log)
+	}
+
+	log.Info("client disconnected")
+}
+
+// serveProtocol handles one connection using the configured Adapter.
+func (s *Server) serveProtocol(client, upstream net.Conn, log *slog.Logger) {
+	session, err := s.cfg.Adapter.Accept(context.Background(), client, upstream)
+	if err != nil {
+		log.Warn("protocol handshake failed", "err", err)
+		return
+	}
+	defer session.Close()
+
+	err = session.RunLoop(context.Background(), func(qr QueryRecord) {
+		if qr.Err != nil {
+			log.Warn("query error",
+				"sql", qr.SQL,
+				"duration_ms", qr.Duration.Milliseconds(),
+				"err", qr.Err,
+			)
+		} else {
+			log.Info("query completed",
+				"sql", qr.SQL,
+				"duration_ms", qr.Duration.Milliseconds(),
+				"rows", qr.RowCount,
+			)
+		}
+	})
+	if err != nil {
+		log.Debug("session ended", "err", err)
+	}
+}
+
+// serveRaw is the dumb byte-copy path. Used when no Adapter is configured.
+func (s *Server) serveRaw(client, upstream net.Conn, log *slog.Logger) {
 	errc := make(chan error, 2)
 
 	go func() {
@@ -216,16 +266,13 @@ func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
 	}()
 
 	if err := <-errc; err != nil {
-		log.Debug("connection pipe closed", "direction", "first", "err", err)
+		log.Debug("raw pipe closed", "direction", "first", "err", err)
 	}
 	_ = client.Close()
 	_ = upstream.Close()
-
 	if err := <-errc; err != nil {
-		log.Debug("connection pipe closed", "direction", "second", "err", err)
+		log.Debug("raw pipe closed", "direction", "second", "err", err)
 	}
-
-	log.Info("client disconnected")
 }
 
 // halfClose signals the end of the write side of conn without closing the
