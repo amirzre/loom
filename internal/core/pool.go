@@ -1,0 +1,354 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+)
+
+// ErrExhausted means the connection limit, waiter limit, or maximum wait was reached.
+var ErrExhausted = errors.New("pool: all connections exhausted")
+
+// ErrPoolClosed means the pool no longer accepts acquisitions.
+var ErrPoolClosed = errors.New("pool: pool is closed")
+
+type connState uint8
+
+const (
+	stateIdle connState = iota
+	stateInUse
+	stateChecking
+	stateClosing
+)
+
+type poolEntry struct {
+	backend Backend
+	state   connState
+}
+
+// PoolConfig bounds backend connections, waiting callers, and blocking I/O.
+type PoolConfig struct {
+	// MaxSize limits all established and dialing connections; zero defaults to 10.
+	MaxSize int
+	// MaxWait limits an acquisition including checks and dialing. Zero rejects
+	// immediately when exhausted; available connections still get OperationTimeout.
+	MaxWait time.Duration
+	// MaxWaiters bounds simultaneous waiting callers; zero defaults to 128.
+	MaxWaiters int
+	// OperationTimeout bounds each dial or health check; zero defaults to 5s.
+	OperationTimeout time.Duration
+}
+
+// Pool exclusively leases reusable backend connections. It owns no goroutines.
+type Pool struct {
+	mu           sync.Mutex
+	cfg          PoolConfig
+	entries      []*poolEntry
+	idle         []*poolEntry
+	reservations int
+	closing      int
+	waiters      int
+	closed       bool
+	changed      chan struct{}
+	ctx          context.Context
+	cancel       context.CancelFunc
+	dialer       BackendDialer
+	log          *slog.Logger
+}
+
+// NewPool constructs a bounded pool. Invalid limits, a nil dialer, or nil logger panic.
+func NewPool(dialer BackendDialer, cfg PoolConfig, log *slog.Logger) *Pool {
+	if dialer == nil || log == nil {
+		panic("core: NewPool requires dialer and logger")
+	}
+	if cfg.MaxSize < 0 || cfg.MaxWait < 0 || cfg.MaxWaiters < 0 || cfg.OperationTimeout < 0 {
+		panic("core: invalid pool limits")
+	}
+	if cfg.MaxSize == 0 {
+		cfg.MaxSize = 10
+	}
+	if cfg.MaxWaiters == 0 {
+		cfg.MaxWaiters = 128
+	}
+	if cfg.OperationTimeout == 0 {
+		cfg.OperationTimeout = 5 * time.Second
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Pool{cfg: cfg, dialer: dialer, log: log, changed: make(chan struct{}), ctx: ctx, cancel: cancel}
+}
+
+// Acquire obtains exclusive ownership until Release. Waiting is bounded in both
+// time and number of callers. Caller cancellation and pool closure interrupt I/O.
+func (p *Pool) Acquire(ctx context.Context) (Backend, error) {
+	p.mu.Lock()
+	cfg := p.cfg
+	p.mu.Unlock()
+
+	acquireCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(p.ctx, cancel)
+	defer func() { stop(); cancel() }()
+
+	if cfg.MaxWait > 0 {
+		var timeoutCancel context.CancelFunc
+		acquireCtx, timeoutCancel = context.WithTimeout(acquireCtx, cfg.MaxWait)
+		defer timeoutCancel()
+	}
+
+	for {
+		if err := acquireCtx.Err(); err != nil {
+			return nil, p.acquireError(ctx, err)
+		}
+
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return nil, ErrPoolClosed
+		}
+
+		if len(p.idle) > 0 {
+			entry := p.idle[len(p.idle)-1]
+			p.idle = p.idle[:len(p.idle)-1]
+			entry.state = stateChecking
+			p.mu.Unlock()
+
+			checkCtx, checkCancel := context.WithTimeout(acquireCtx, cfg.OperationTimeout)
+			err := entry.backend.Ping(checkCtx)
+			checkCancel()
+
+			p.mu.Lock()
+			if err != nil || p.closed || acquireCtx.Err() != nil {
+				p.removeEntry(entry)
+				p.notify()
+				p.mu.Unlock()
+				_ = p.closeEntry(entry)
+				if err != nil {
+					p.log.Warn("pool health check failed", "backend_addr", entry.backend.Addr())
+				}
+				continue
+			}
+			entry.state = stateInUse
+			p.mu.Unlock()
+
+			return entry.backend, nil
+		}
+
+		if len(p.entries)+p.reservations+p.closing < p.cfg.MaxSize {
+			p.reservations++
+			p.mu.Unlock()
+
+			dialCtx, dialCancel := context.WithTimeout(acquireCtx, cfg.OperationTimeout)
+			b, err := p.dialer.Dial(dialCtx)
+			dialCancel()
+
+			p.mu.Lock()
+			p.reservations--
+			if err != nil || p.closed || acquireCtx.Err() != nil {
+				closed := p.closed
+				if b != nil {
+					p.closing++
+				}
+				p.notify()
+				p.mu.Unlock()
+
+				if b != nil {
+					_ = p.closeEntry(&poolEntry{backend: b, state: stateClosing})
+				}
+
+				if closed {
+					return nil, ErrPoolClosed
+				}
+
+				if acquireCtx.Err() != nil {
+					return nil, p.acquireError(ctx, acquireCtx.Err())
+				}
+
+				return nil, fmt.Errorf("pool: dial: %w", err)
+			}
+			p.entries = append(p.entries, &poolEntry{backend: b, state: stateInUse})
+			p.mu.Unlock()
+
+			return b, nil
+		}
+
+		if cfg.MaxWait == 0 || p.waiters >= cfg.MaxWaiters {
+			p.mu.Unlock()
+			p.log.Warn("pool exhausted")
+
+			return nil, ErrExhausted
+		}
+
+		changed := p.changed
+		p.waiters++
+		p.mu.Unlock()
+
+		select {
+		case <-changed:
+		case <-acquireCtx.Done():
+		}
+		p.mu.Lock()
+		p.waiters--
+		p.mu.Unlock()
+	}
+}
+
+func (p *Pool) acquireError(ctx context.Context, err error) error {
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+
+	if closed {
+		return ErrPoolClosed
+	}
+
+	if ctx.Err() != nil {
+		return fmt.Errorf("pool: acquire: %w", ctx.Err())
+	}
+
+	return fmt.Errorf("pool: acquire: %w", errors.Join(ErrExhausted, err))
+}
+
+// Release returns a lease. A non-nil error discards damaged or uncertain state.
+// Double releases are ignored so they cannot put the same connection in idle twice.
+func (p *Pool) Release(b Backend, releaseErr error) {
+	p.mu.Lock()
+
+	var entry *poolEntry
+
+	for _, e := range p.entries {
+		if e.backend == b {
+			entry = e
+			break
+		}
+	}
+
+	if entry == nil || entry.state != stateInUse {
+		p.mu.Unlock()
+		return
+	}
+
+	if p.closed || releaseErr != nil || len(p.entries)+p.reservations > p.cfg.MaxSize {
+		p.removeEntry(entry)
+		p.notify()
+		p.mu.Unlock()
+		_ = p.closeEntry(entry)
+		return
+	}
+
+	entry.state = stateIdle
+	p.idle = append(p.idle, entry)
+	p.notify()
+	p.mu.Unlock()
+}
+
+// Resize changes capacity without interrupting active leases. Surplus idle
+// connections close now; checked-out connections retire when returned.
+func (p *Pool) Resize(ctx context.Context, maxSize int) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("pool: resize: %w", err)
+	}
+
+	if maxSize <= 0 {
+		return fmt.Errorf("pool: resize: max size must be positive")
+	}
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return ErrPoolClosed
+	}
+
+	p.cfg.MaxSize = maxSize
+
+	var closeEntries []*poolEntry
+
+	for len(p.entries)+p.reservations > maxSize && len(p.idle) > 0 {
+		e := p.idle[len(p.idle)-1]
+		p.idle = p.idle[:len(p.idle)-1]
+		p.removeEntry(e)
+		closeEntries = append(closeEntries, e)
+	}
+
+	p.notify()
+	p.mu.Unlock()
+
+	var errs []error
+
+	for _, e := range closeEntries {
+		if err := p.closeEntry(e); err != nil {
+			errs = append(errs, fmt.Errorf("pool: resize close: %w", err))
+		}
+	}
+
+	p.log.Info("pool resized", "max_size", maxSize)
+
+	return errors.Join(errs...)
+}
+
+// Close rejects acquisitions, interrupts in-flight checks/dials, and closes idle
+// connections. Active leases close on Release. Close is idempotent.
+func (p *Pool) Close() error {
+	p.mu.Lock()
+
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
+
+	p.closed = true
+	p.cancel()
+	idle := p.idle
+	p.idle = nil
+
+	for _, e := range idle {
+		p.removeEntry(e)
+	}
+
+	p.notify()
+	p.mu.Unlock()
+
+	var errs []error
+	for _, e := range idle {
+		if err := p.closeEntry(e); err != nil {
+			errs = append(errs, fmt.Errorf("pool: close: %w", err))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// Len reports idle and established connections; pending dials are excluded.
+func (p *Pool) Len() (idle, total int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.idle), len(p.entries) + p.closing
+}
+
+// notify broadcasts capacity/state changes. Caller holds mu.
+func (p *Pool) notify() { close(p.changed); p.changed = make(chan struct{}) }
+func (p *Pool) removeEntry(e *poolEntry) {
+	e.state = stateClosing
+	for i, candidate := range p.entries {
+		if candidate == e {
+			p.closing++
+			p.entries = append(p.entries[:i], p.entries[i+1:]...)
+			return
+		}
+	}
+}
+
+// closeEntry finishes a removal outside the lock, retaining its capacity until
+// Close returns. Otherwise a waiter could dial while the old socket is live.
+func (p *Pool) closeEntry(e *poolEntry) error {
+	err := e.backend.Close()
+	p.mu.Lock()
+	p.closing--
+	p.notify()
+	p.mu.Unlock()
+	if err != nil {
+		p.log.Warn("pool backend close failed", "backend_addr", e.backend.Addr())
+	}
+	return err
+}
