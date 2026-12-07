@@ -22,6 +22,8 @@ func newFakeBackend() *fakeBackend {
 	return &fakeBackend{addr: "fake:5432"}
 }
 
+func (b *fakeBackend) Reset(_ context.Context) error { return nil }
+
 func (b *fakeBackend) Exec(_ context.Context, _ string) error { return nil }
 
 func (b *fakeBackend) Ping(_ context.Context) error {
