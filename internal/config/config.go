@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -37,12 +38,16 @@ type BackendConfig struct {
 	DSN logging.Secret `yaml:"dsn"`
 }
 
+// LogValue structurally redacts backend credentials when the entire config is logged.
+func (b BackendConfig) LogValue() slog.Value { return slog.GroupValue(slog.Any("dsn", b.DSN)) }
+
 // Addr parses the DSN and returns the backend's TCP address as "host:port".
 func (b *BackendConfig) Addr() (string, error) {
 	u, err := url.Parse(string(b.DSN))
 	if err != nil {
-		return "", fmt.Errorf("config: parse backend DSN: %w", err)
+		return "", fmt.Errorf("config: invalid backend DSN URL")
 	}
+
 	host := u.Hostname()
 	port := u.Port()
 	if port == "" {
@@ -74,6 +79,23 @@ type LogConfig struct {
 	Format string `yaml:"format"`
 }
 
+// PoolConfig controls opt-in transaction pooling for one fixed backend identity.
+type PoolConfig struct {
+	// Enabled enables transaction pooling; false preserves backend-authenticated relay.
+	Enabled bool `yaml:"enabled"`
+	// AllowUnauthenticatedClients explicitly disables client auth for pooled mode.
+	// False is the default; enabling pooling without this opt-out is rejected.
+	AllowUnauthenticatedClients bool `yaml:"allow_unauthenticated_clients"`
+	// MaxSize bounds established and dialing connections; zero defaults to 10.
+	MaxSize int `yaml:"max_size"`
+	// MaxWait bounds an acquisition. Zero rejects immediately if exhausted.
+	MaxWait Duration `yaml:"max_wait"`
+	// MaxWaiters bounds waiting callers; zero defaults to 128.
+	MaxWaiters int `yaml:"max_waiters"`
+	// IdleInTransactionTimeout bounds idle open transactions; zero disables it.
+	IdleInTransactionTimeout Duration `yaml:"idle_in_transaction_timeout"`
+}
+
 // Config is Loom's single source of truth for runtime configuration.
 type Config struct {
 	// Listen is the address Loom binds for client connections,
@@ -84,6 +106,19 @@ type Config struct {
 	Log LogConfig `yaml:"log"`
 	// Proxy holds proxy-level tunables (timeouts, etc.).
 	Proxy ProxyConfig `yaml:"proxy"`
+	// Pool configures opt-in transaction pooling.
+	Pool PoolConfig `yaml:"pool"`
+}
+
+// LogValue keeps secret-bearing nested configuration out of reflected log output.
+func (c Config) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("listen", c.Listen),
+		slog.Any("backend", c.Backend),
+		slog.Any("log", c.Log),
+		slog.Any("proxy", c.Proxy),
+		slog.Any("pool", c.Pool),
+	)
 }
 
 // Load reads the YAML file at path, performs ${ENV_VAR} interpolation,
@@ -162,6 +197,41 @@ func validate(cfg *Config) error {
 		case "json", "text":
 		default:
 			errs = append(errs, fmt.Sprintf(`"log.format" must be "json" or "text", got %q`, cfg.Log.Format))
+		}
+	}
+
+	if cfg.Proxy.DialTimeout.Duration < 0 {
+		errs = append(errs, `"proxy.dial_timeout" must not be negative`)
+	}
+	if cfg.Proxy.ShutdownTimeout.Duration < 0 {
+		errs = append(errs, `"proxy.shutdown_timeout" must not be negative`)
+	}
+	if cfg.Pool.MaxSize < 0 {
+		errs = append(errs, `"pool.max_size" must not be negative`)
+	}
+	if cfg.Pool.MaxWait.Duration < 0 {
+		errs = append(errs, `"pool.max_wait" must not be negative`)
+	}
+	if cfg.Pool.MaxWaiters < 0 {
+		errs = append(errs, `"pool.max_waiters" must not be negative`)
+	}
+	if cfg.Pool.IdleInTransactionTimeout.Duration < 0 {
+		errs = append(errs, `"pool.idle_in_transaction_timeout" must not be negative`)
+	}
+	if cfg.Pool.Enabled {
+		if !cfg.Pool.AllowUnauthenticatedClients {
+			errs = append(errs, `"pool.enabled" requires explicit "pool.allow_unauthenticated_clients: true" until client authentication is available`)
+		}
+		u, err := url.Parse(string(cfg.Backend.DSN))
+		if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" || u.Hostname() == "" || u.User.Username() == "" || strings.Trim(u.Path, "/") == "" {
+			errs = append(errs, `"backend.dsn" must be a postgres URL with host, user, and database for pooling`)
+		} else {
+			for _, key := range []string{"user", "dbname", "database", "host", "port", "service", "servicefile"} {
+				if u.Query().Has(key) {
+					errs = append(errs, `"backend.dsn" must not override pooled identity/address through query parameters`)
+					break
+				}
+			}
 		}
 	}
 

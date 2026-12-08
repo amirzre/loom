@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,7 +16,7 @@ import (
 	"github.com/amirzre/loom/internal/postgres"
 )
 
-// version is the build version string.
+// version is the build version string. Override at build time:
 var version = "dev"
 
 func main() {
@@ -34,13 +35,10 @@ func run(args []string) int {
 	case "version":
 		fmt.Printf("loom %s\n", version)
 		return 0
-
 	case "run":
 		return cmdRun(args[1:])
-
 	case "validate-config":
 		return cmdValidateConfig(args[1:])
-
 	default:
 		fmt.Fprintf(os.Stderr, "loom: unknown subcommand %q\n\n", args[0])
 		printUsage()
@@ -52,11 +50,11 @@ func run(args []string) int {
 func cmdRun(args []string) int {
 	fs := flag.NewFlagSet("loom run", flag.ContinueOnError)
 	configPath := fs.String("config", "", "path to YAML config file (required)")
+
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: loom run -config <path>")
 		fs.PrintDefaults()
 	}
-
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -87,12 +85,42 @@ func cmdRun(args []string) int {
 	if dialTimeout == 0 {
 		dialTimeout = 5 * time.Second
 	}
+
 	shutdownTimeout := cfg.Proxy.ShutdownTimeout.Duration
 	if shutdownTimeout == 0 {
 		shutdownTimeout = 30 * time.Second
 	}
 
-	adapter := postgres.NewAdapter(postgres.AdapterConfig{})
+	adapterCfg := postgres.AdapterConfig{BackendAddr: backendAddr, DialTimeout: dialTimeout}
+
+	var pool *core.Pool
+
+	if cfg.Pool.Enabled {
+		pool = core.NewPool(postgres.NewDialer(string(cfg.Backend.DSN), backendAddr, 0), core.PoolConfig{
+			MaxSize: cfg.Pool.MaxSize, MaxWait: cfg.Pool.MaxWait.Duration, MaxWaiters: cfg.Pool.MaxWaiters, OperationTimeout: dialTimeout,
+		}, logger)
+
+		defer func() {
+			if err := pool.Close(); err != nil {
+				logger.Warn("pool close failed")
+			}
+		}()
+
+		identity, parseErr := url.Parse(string(cfg.Backend.DSN))
+		if parseErr != nil {
+			logger.Error("invalid backend DSN")
+			return 1
+		}
+
+		adapterCfg.Pool = pool
+		adapterCfg.AllowUnauthenticatedClients = cfg.Pool.AllowUnauthenticatedClients
+		adapterCfg.User = identity.User.Username()
+		adapterCfg.Database = identity.Path[1:]
+		adapterCfg.Session = core.SessionConfig{IdleInTransactionTimeout: cfg.Pool.IdleInTransactionTimeout.Duration}
+		logger.Warn("pooled client authentication explicitly disabled", "user", adapterCfg.User, "database", adapterCfg.Database)
+	}
+
+	adapter := postgres.NewAdapter(adapterCfg, logger)
 
 	srv := core.NewServer(core.ServerConfig{
 		ListenAddr:      cfg.Listen,
@@ -102,19 +130,31 @@ func cmdRun(args []string) int {
 		Adapter:         adapter,
 	}, logger)
 
-	logger.Info("loom starting", "version", version, "listen", cfg.Listen, "backend", backendAddr)
+	logger.Info("loom starting",
+		"version", version,
+		"listen", cfg.Listen,
+		"backend", backendAddr,
+	)
 
 	serveErrC := make(chan error, 1)
+
 	listenCtx, stopListening := context.WithCancel(context.Background())
+	defer stopListening()
 
 	go func() { serveErrC <- srv.ListenAndServe(listenCtx) }()
 
 	sigC := make(chan os.Signal, 2)
 	signal.Notify(sigC, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigC)
 
 	select {
 	case err := <-serveErrC:
 		stopListening()
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancelDrain()
+		if shutdownErr := srv.Shutdown(drainCtx); shutdownErr != nil {
+			logger.Warn("shutdown did not complete cleanly", "err", shutdownErr)
+		}
 		if err != nil {
 			logger.Error("server exited unexpectedly", "err", err)
 			return 1
@@ -132,7 +172,9 @@ func cmdRun(args []string) int {
 	shutCtx, cancelShut := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancelShut()
 
+	signalDone := make(chan struct{})
 	go func() {
+		defer close(signalDone)
 		select {
 		case sig := <-sigC:
 			logger.Warn("second signal received, forcing immediate shutdown", "signal", sig)
@@ -145,7 +187,15 @@ func cmdRun(args []string) int {
 		logger.Warn("shutdown did not complete cleanly", "err", err)
 	}
 
+	cancelShut()
+	<-signalDone
+	if err := <-serveErrC; err != nil {
+		logger.Error("server exited during shutdown", "err", err)
+		return 1
+	}
+
 	logger.Info("loom stopped")
+
 	return 0
 }
 
@@ -153,11 +203,11 @@ func cmdRun(args []string) int {
 func cmdValidateConfig(args []string) int {
 	fs := flag.NewFlagSet("loom validate-config", flag.ContinueOnError)
 	configPath := fs.String("config", "", "path to YAML config file (required)")
+
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: loom validate-config -config <path>")
 		fs.PrintDefaults()
 	}
-
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}

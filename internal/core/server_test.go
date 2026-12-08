@@ -185,7 +185,9 @@ func TestServerBackendUnavailable(t *testing.T) {
 	}
 	defer conn.Close()
 
-	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 
 	buf := make([]byte, 64)
 	_, err = conn.Read(buf)
@@ -396,7 +398,9 @@ func TestServerHalfClose(t *testing.T) {
 		t.Fatalf("CloseWrite: %v", err)
 	}
 
-	conn.SetDeadline(time.Now().Add(time.Second))
+	if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	n, readErr := conn.Read(buf)
 	if n != 0 || readErr == nil {
 		t.Logf("after CloseWrite: read n=%d err=%v", n, readErr)
