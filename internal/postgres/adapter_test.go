@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/amirzre/loom/internal/core"
+	"github.com/amirzre/loom/internal/logging"
 	"github.com/amirzre/loom/internal/postgres"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
@@ -23,10 +24,11 @@ func pipeConn(t *testing.T) (clientSide, serverSide net.Conn) {
 }
 
 // newTestAdapter returns an Adapter with a small MaxMessageSize for tests.
-func newTestAdapter() *postgres.Adapter {
+func newTestAdapter(backend net.Conn) *postgres.Adapter {
 	return postgres.NewAdapter(postgres.AdapterConfig{
 		MaxMessageSize: 1 * 1024 * 1024,
-	})
+		DialBackend:    func(context.Context) (net.Conn, error) { return backend, nil },
+	}, logging.New(logging.Config{Level: "error"}))
 }
 
 // startupParams is a minimal set of parameters a real client sends.
@@ -92,11 +94,11 @@ func TestAdapterAcceptPlainStartup(t *testing.T) {
 		}
 	}()
 
-	adapter := newTestAdapter()
+	adapter := newTestAdapter(backendClient)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	session, err := adapter.Accept(ctx, serverSide, backendClient)
+	session, err := adapter.Accept(ctx, serverSide)
 	if err != nil {
 		t.Fatalf("Accept() error: %v", err)
 	}
@@ -149,11 +151,11 @@ func TestAdapterAcceptSSLRejection(t *testing.T) {
 		}
 	}()
 
-	adapter := newTestAdapter()
+	adapter := newTestAdapter(backendClient)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	session, err := adapter.Accept(ctx, serverSide, backendClient)
+	session, err := adapter.Accept(ctx, serverSide)
 	if err != nil {
 		t.Fatalf("Accept() after SSLRequest error: %v", err)
 	}
@@ -185,11 +187,11 @@ func TestAdapterAcceptBackendAuthError(t *testing.T) {
 		fe.Receive()
 	}()
 
-	adapter := newTestAdapter()
+	adapter := newTestAdapter(backendClient)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	_, err := adapter.Accept(ctx, serverSide, backendClient)
+	_, err := adapter.Accept(ctx, serverSide)
 	if err == nil {
 		t.Fatal("expected error when backend rejects auth, got nil")
 	}
@@ -266,11 +268,11 @@ func TestSessionRunLoopSimpleQuery(t *testing.T) {
 		sim.Receive()
 	}()
 
-	adapter := newTestAdapter()
+	adapter := newTestAdapter(backendClient)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	session, err := adapter.Accept(ctx, serverSide, backendClient)
+	session, err := adapter.Accept(ctx, serverSide)
 	if err != nil {
 		t.Fatalf("Accept() error: %v", err)
 	}
@@ -331,11 +333,11 @@ func TestSessionRunLoopTerminate(t *testing.T) {
 		_ = fe.Flush()
 	}()
 
-	adapter := newTestAdapter()
+	adapter := newTestAdapter(backendClient)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	session, err := adapter.Accept(ctx, serverSide, backendClient)
+	session, err := adapter.Accept(ctx, serverSide)
 	if err != nil {
 		t.Fatalf("Accept() error: %v", err)
 	}
@@ -345,19 +347,6 @@ func TestSessionRunLoopTerminate(t *testing.T) {
 	if err != nil {
 		t.Errorf("RunLoop() after Terminate = %v; want nil", err)
 	}
-}
-
-func containsAny(s string, substrings ...string) bool {
-	for _, sub := range substrings {
-		if len(s) >= len(sub) {
-			for i := 0; i <= len(s)-len(sub); i++ {
-				if s[i:i+len(sub)] == sub {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 func TestSessionRunLoopExtendedProtocol(t *testing.T) {
@@ -469,11 +458,11 @@ func TestSessionRunLoopExtendedProtocol(t *testing.T) {
 		_ = fe.Flush()
 	}()
 
-	adapter := newTestAdapter()
+	adapter := newTestAdapter(backendClient)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	session, err := adapter.Accept(ctx, serverSide, backendClient)
+	session, err := adapter.Accept(ctx, serverSide)
 	if err != nil {
 		t.Fatalf("Accept() error: %v", err)
 	}

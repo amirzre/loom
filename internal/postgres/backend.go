@@ -13,13 +13,16 @@ import (
 
 // BackendConn is a live, poolable connection to a PostgreSQL backend.
 type BackendConn struct {
-	frontend *pgproto3.Frontend
-	conn     net.Conn
-	addr     string
+	frontend          *pgproto3.Frontend
+	conn              net.Conn
+	addr              string
+	parameterStatuses map[string]string
+	processID         uint32
+	txStatus          byte
 }
 
-// NewBackendConn constructs a BackendConn from an already-established and
-// authenticated pgproto3.Frontend.
+// This constructor is used directly in tests; production code uses [Dialer]
+// which also populates ParameterStatuses from the pgconn handshake.
 func NewBackendConn(frontend *pgproto3.Frontend, conn net.Conn, addr string) *BackendConn {
 	return &BackendConn{frontend: frontend, conn: conn, addr: addr}
 }
@@ -27,11 +30,28 @@ func NewBackendConn(frontend *pgproto3.Frontend, conn net.Conn, addr string) *Ba
 // Frontend returns the underlying pgproto3.Frontend for direct protocol relay.
 func (b *BackendConn) Frontend() *pgproto3.Frontend { return b.frontend }
 
+// Conn returns the underlying net.Conn.
+// Used by the adapter session for idle-in-transaction deadline management.
+func (b *BackendConn) Conn() net.Conn { return b.conn }
+
+// ParameterStatuses returns the PostgreSQL parameter status map received
+// during the backend startup (e.g. server_version, client_encoding).
+func (b *BackendConn) ParameterStatuses() map[string]string { return b.parameterStatuses }
+
 // Exec implements [core.Backend]. It sends sql as a simple Query message,
 // drains all responses, and returns any ErrorResponse as an error.
-func (b *BackendConn) Exec(ctx context.Context, sql string) error {
-	b.applyDeadline(ctx)
-	defer b.clearDeadline()
+func (b *BackendConn) Exec(ctx context.Context, sql string) (result error) {
+	defer func() {
+		if result != nil && ctx.Err() != nil {
+			result = fmt.Errorf("postgres backend exec: %w", ctx.Err())
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("postgres backend exec: %w", err)
+	}
+
+	stop := interruptIO(ctx, b.conn)
+	defer stop()
 
 	b.frontend.Send(&pgproto3.Query{String: sql})
 	if err := b.frontend.Flush(); err != nil {
@@ -45,9 +65,10 @@ func (b *BackendConn) Exec(ctx context.Context, sql string) error {
 		}
 		switch r := msg.(type) {
 		case *pgproto3.ReadyForQuery:
+			b.txStatus = r.TxStatus
 			return nil
 		case *pgproto3.ErrorResponse:
-			drainErr := fmt.Errorf("postgres backend exec: [%s] %s", r.Code, r.Message)
+			drainErr := pgconn.ErrorResponseToPgError(r)
 			if rerr := b.drainToReady(); rerr != nil {
 				return rerr
 			}
@@ -65,41 +86,61 @@ func (b *BackendConn) drainToReady() error {
 		if err != nil {
 			return fmt.Errorf("postgres backend drain: %w", err)
 		}
-		if _, ok := msg.(*pgproto3.ReadyForQuery); ok {
+		if ready, ok := msg.(*pgproto3.ReadyForQuery); ok {
+			b.txStatus = ready.TxStatus
 			return nil
 		}
 	}
 }
 
-// Ping implements [core.Backend]. It sends an empty query (";") which
-// PostgreSQL answers with EmptyQueryResponse + ReadyForQuery, confirming
-// the connection is alive with no visible side effects.
-func (b *BackendConn) Ping(ctx context.Context) error {
-	return b.Exec(ctx, ";")
+// Reset rolls back any transaction, then clears prepared statements, session
+// settings, temporary objects, advisory locks, and LISTEN subscriptions.
+func (b *BackendConn) Reset(ctx context.Context) error {
+	if err := b.Exec(ctx, "ROLLBACK"); err != nil {
+		return fmt.Errorf("postgres reset rollback: %w", err)
+	}
+	if err := b.Exec(ctx, "DISCARD ALL"); err != nil {
+		return fmt.Errorf("postgres reset discard: %w", err)
+	}
+	return nil
 }
 
-// Close implements [core.Backend]. It sends a Terminate message (best effort)
-// and closes the underlying network connection.
-func (b *BackendConn) Close() error {
-	b.frontend.Send(&pgproto3.Terminate{})
-	_ = b.frontend.Flush()
-	return b.conn.Close()
+// Ping verifies a round trip and requires an idle transaction status.
+func (b *BackendConn) Ping(ctx context.Context) error {
+	if err := b.Exec(ctx, ";"); err != nil {
+		return err
+	}
+	if b.txStatus != 'I' {
+		return fmt.Errorf("postgres: ping found non-idle backend")
+	}
+	return nil
 }
+
+// Close immediately closes the socket. It never writes protocol buffers, so it
+// can safely interrupt concurrent I/O during cancellation without blocking.
+func (b *BackendConn) Close() error { return b.conn.Close() }
+
+// ID returns the PostgreSQL backend PID for transaction diagnostics.
+func (b *BackendConn) ID() string { return fmt.Sprintf("%s/%d", b.addr, b.processID) }
 
 // Addr implements [core.Backend].
 func (b *BackendConn) Addr() string { return b.addr }
 
-// applyDeadline sets the connection's I/O deadline from ctx when ctx carries
-// a deadline. Noop if ctx has no deadline.
-func (b *BackendConn) applyDeadline(ctx context.Context) {
-	if dl, ok := ctx.Deadline(); ok {
-		_ = b.conn.SetDeadline(dl)
+// interruptIO is owned by the calling I/O operation. Its callback only sets
+// deadlines; cleanup joins any running callback before clearing the deadline,
+// preventing an old cancellation from poisoning a reused pooled connection.
+func interruptIO(ctx context.Context, conn net.Conn) func() {
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
 	}
-}
-
-// clearDeadline removes any deadline previously set by applyDeadline.
-func (b *BackendConn) clearDeadline() {
-	_ = b.conn.SetDeadline(time.Time{})
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()); close(done) })
+	return func() {
+		if !stop() {
+			<-done
+		}
+		_ = conn.SetDeadline(time.Time{})
+	}
 }
 
 // Dialer implements [core.BackendDialer] for PostgreSQL.
@@ -135,5 +176,12 @@ func (d *Dialer) Dial(ctx context.Context) (core.Backend, error) {
 
 	hc.Frontend.SetMaxBodyLen(d.maxMsgSize)
 
-	return NewBackendConn(hc.Frontend, hc.Conn, d.addr), nil
+	return &BackendConn{
+		frontend:          hc.Frontend,
+		conn:              hc.Conn,
+		addr:              d.addr,
+		parameterStatuses: hc.ParameterStatuses,
+		processID:         hc.PID,
+		txStatus:          'I',
+	}, nil
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amirzre/loom/internal/logging"
 	"github.com/amirzre/loom/internal/postgres"
 )
 
@@ -45,13 +46,14 @@ func FuzzClientStartup(f *testing.F) {
 		}()
 
 		adapter := postgres.NewAdapter(postgres.AdapterConfig{
+			DialBackend:    func(context.Context) (net.Conn, error) { return backendClient, nil },
 			MaxMessageSize: 64 * 1024,
-		})
+		}, logging.New(logging.Config{Level: "error"}))
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 
-		sess, _ := adapter.Accept(ctx, serverSide, backendClient)
+		sess, _ := adapter.Accept(ctx, serverSide)
 		if sess != nil {
 			sess.Close()
 		}

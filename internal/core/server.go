@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,11 +17,12 @@ type ServerConfig struct {
 	// ListenAddr is the TCP address to listen on, e.g. "127.0.0.1:5432".
 	ListenAddr string
 
-	// BackendAddr is the TCP address of the upstream server, e.g. "10.0.0.1:5432".
+	// BackendAddr is the TCP address of the upstream server used for the
+	// raw byte-copy fallback path (no Adapter). e.g. "10.0.0.1:5432".
 	BackendAddr string
 
-	// DialTimeout is the maximum time to spend connecting to the backend
-	// for each new client connection. Defaults to 5s when zero.
+	// DialTimeout caps how long to spend connecting to BackendAddr.
+	// Defaults to 5s when zero. Used only when Adapter is nil.
 	DialTimeout time.Duration
 
 	// ShutdownTimeout is the maximum time to wait for active connections
@@ -28,9 +30,7 @@ type ServerConfig struct {
 	// Defaults to 30s when zero.
 	ShutdownTimeout time.Duration
 
-	// Adapter is the engine-specific protocol adapter. When non-nil, Loom
-	// parses and understands the database wire protocol rather than piping
-	// raw bytes. When nil, the Phase 1 dumb byte-copy path is used.
+	// Adapter provides protocol-aware sessions. Nil uses raw TCP forwarding.
 	Adapter Adapter
 }
 
@@ -41,14 +41,15 @@ func (c ServerConfig) dialTimeout() time.Duration {
 	return c.DialTimeout
 }
 
-// Server is a TCP proxy that accepts client connections and forwards them
-// to a single configured backend by piping raw bytes in both directions.
+// Server owns client lifecycles and delegates database behavior to Adapter.
+// With no adapter it forwards raw TCP bytes to BackendAddr.
 type Server struct {
 	cfg ServerConfig
 	log *slog.Logger
 
-	// mu guards ln and closers.
-	mu sync.Mutex
+	// mu guards ln, closers, and forcing.
+	mu      sync.Mutex
+	forcing bool // also cancels handlers that have not started when shutdown expires
 	// ln is the active listener; set by Serve, cleared when Serve returns.
 	// Shutdown may close it to unblock a stuck Accept during force-shutdown.
 	ln net.Listener
@@ -88,6 +89,7 @@ func NewServer(cfg ServerConfig, log *slog.Logger) *Server {
 func (s *Server) ListenAndServe(ctx context.Context) error {
 	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
 	if err != nil {
+		close(s.serving)
 		return fmt.Errorf("server: listen %q: %w", s.cfg.ListenAddr, err)
 	}
 	return s.Serve(ctx, ln)
@@ -111,10 +113,14 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		"backend_addr", s.cfg.BackendAddr,
 	)
 
-	go func() {
-		<-ctx.Done()
-		ln.Close()
+	listenerDone := make(chan struct{})
+	stopListener := context.AfterFunc(ctx, func() { _ = ln.Close(); close(listenerDone) })
+	defer func() {
+		if !stopListener() {
+			<-listenerDone
+		}
 	}()
+	defer ln.Close()
 
 	for {
 		conn, err := ln.Accept()
@@ -174,6 +180,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 func (s *Server) forceCloseAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.forcing = true
 	if s.ln != nil {
 		s.ln.Close()
 	}
@@ -182,39 +189,42 @@ func (s *Server) forceCloseAll() {
 	}
 }
 
-// handleConn manages the full lifecycle of one proxied connection:
-// dial the backend, set up the closer, then hand off to either the
-// protocol-aware path (when an Adapter is configured) or the dumb
-// byte-copy path.
+// handleConn owns one client and its cancellation context. Registering the
+// closer before dialing or acquiring means forced shutdown also reaches waiters.
 func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
 	defer s.wg.Done()
 	defer client.Close()
 
-	upstream, err := net.DialTimeout("tcp", s.cfg.BackendAddr, s.cfg.dialTimeout())
-	if err != nil {
-		log.Warn("backend dial failed",
-			"backend_addr", s.cfg.BackendAddr,
-			"err", err,
-		)
-		return
-	}
-	defer upstream.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	s.mu.Lock()
-	s.closers[connID] = func() {
-		client.Close()
-		upstream.Close()
+	s.closers[connID] = func() { cancel(); _ = client.Close() }
+	if s.forcing {
+		cancel()
+		_ = client.Close()
 	}
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.closers, connID)
-		s.mu.Unlock()
-	}()
 
+	defer func() { s.mu.Lock(); delete(s.closers, connID); s.mu.Unlock() }()
 	if s.cfg.Adapter != nil {
-		s.serveProtocol(client, upstream, log)
+		s.serveProtocol(ctx, client, log)
 	} else {
+		upstream, err := (&net.Dialer{Timeout: s.cfg.dialTimeout()}).DialContext(ctx, "tcp", s.cfg.BackendAddr)
+		if err != nil {
+			log.Warn("backend dial failed", "err", err)
+			return
+		}
+		defer upstream.Close()
+
+		upstreamDone := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() { _ = upstream.Close(); close(upstreamDone) })
+
+		defer func() {
+			if !stop() {
+				<-upstreamDone
+			}
+		}()
 		s.serveRaw(client, upstream, log)
 	}
 
@@ -222,31 +232,33 @@ func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
 }
 
 // serveProtocol handles one connection using the configured Adapter.
-func (s *Server) serveProtocol(client, upstream net.Conn, log *slog.Logger) {
-	session, err := s.cfg.Adapter.Accept(context.Background(), client, upstream)
+func (s *Server) serveProtocol(ctx context.Context, client net.Conn, log *slog.Logger) {
+	session, err := s.cfg.Adapter.Accept(ctx, client)
 	if err != nil {
-		log.Warn("protocol handshake failed", "err", err)
+		log.Warn("protocol handshake failed")
+		log.Debug("protocol handshake detail", "err", err)
 		return
 	}
-	defer session.Close()
 
-	err = session.RunLoop(context.Background(), func(qr QueryRecord) {
-		if qr.Err != nil {
-			log.Warn("query error",
-				"sql", qr.SQL,
-				"duration_ms", qr.Duration.Milliseconds(),
-				"err", qr.Err,
-			)
-		} else {
-			log.Info("query completed",
-				"sql", qr.SQL,
-				"duration_ms", qr.Duration.Milliseconds(),
-				"rows", qr.RowCount,
-			)
+	defer func() {
+		if err := session.Close(); err != nil {
+			log.Warn("session cleanup failed")
+			log.Debug("session cleanup detail", "err", err)
 		}
+	}()
+
+	err = session.RunLoop(ctx, func(qr QueryRecord) {
+		if qr.Err != nil {
+			log.Warn("query failed", "duration_ms", qr.Duration.Milliseconds(), "backend_id", qr.BackendID)
+		} else {
+			log.Info("query completed", "duration_ms", qr.Duration.Milliseconds(), "rows", qr.RowCount, "backend_id", qr.BackendID)
+		}
+		log.Debug("query detail", "sql", qr.SQL, "err", qr.Err)
 	})
+
 	if err != nil {
-		log.Debug("session ended", "err", err)
+		log.Warn("session ended", "idle_in_transaction", errors.Is(err, ErrIdleInTransaction))
+		log.Debug("session error detail", "err", err)
 	}
 }
 

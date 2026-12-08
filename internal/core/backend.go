@@ -9,6 +9,10 @@ type Backend interface {
 	// SET.
 	Exec(ctx context.Context, sql string) error
 
+	// Reset rolls back any open transaction and removes all per-client state.
+	// Failure means the connection must be discarded. It respects cancellation.
+	Reset(ctx context.Context) error
+
 	// Ping verifies that the backend connection is still alive.
 	Ping(ctx context.Context) error
 

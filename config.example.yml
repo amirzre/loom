@@ -14,3 +14,12 @@ log:
 proxy:
   dial_timeout: "5s"       # max time to connect to the backend per client connection
   shutdown_timeout: "30s"  # grace period on SIGTERM before force-closing connections
+
+# Transaction pooling is opt-in while client authentication is being built.
+pool:
+  enabled: false
+  allow_unauthenticated_clients: false
+  max_size: 10
+  max_wait: "5s"            # 0s rejects immediately when all backends are occupied
+  max_waiters: 128
+  idle_in_transaction_timeout: "30s" # 0s disables this timeout
