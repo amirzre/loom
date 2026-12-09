@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
 	"github.com/amirzre/loom/internal/postgres"
+	"github.com/jackc/pgx/v5"
 )
 
 func startProxy(t *testing.T, max int, idle time.Duration) (string, string) {
@@ -77,6 +77,7 @@ func startProxyWithDialTimeout(t *testing.T, max int, idle, dialTimeout time.Dur
 
 	return proxy.String(), dsn
 }
+
 func client(t *testing.T, dsn string) *pgx.Conn {
 	t.Helper()
 
@@ -195,14 +196,14 @@ func TestTransactionPinningAndDisconnect(t *testing.T) {
 	proxy, _ := startProxy(t, 1, 0)
 	first := client(t, proxy)
 	second := client(t, proxy)
-	
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	
+
 	if _, err := first.Exec(ctx, "BEGIN"); err != nil {
 		t.Fatal(err)
 	}
-	
+
 	var original, current int
 	if err := first.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&original); err != nil {
 		t.Fatal(err)
@@ -213,17 +214,17 @@ func TestTransactionPinningAndDisconnect(t *testing.T) {
 	if err := first.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&current); err != nil || original != current {
 		t.Fatal("transaction moved backend", err)
 	}
-	
+
 	done := make(chan error, 1)
-	
+
 	go func() { _, err := second.Exec(ctx, "SELECT 1"); done <- err }()
-	
+
 	select {
 	case err := <-done:
 		t.Fatal("second session was not blocked", err)
 	case <-time.After(50 * time.Millisecond):
 	}
-	
+
 	if _, err := first.Exec(ctx, "COMMIT"); err != nil {
 		t.Fatal(err)
 	}
