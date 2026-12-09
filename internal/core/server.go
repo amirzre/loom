@@ -139,6 +139,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		log.Info("client connected")
 
 		s.wg.Add(1)
+		//nolint:gosec // G118: false positive — connection lifetime is managed by Shutdown, not Serve's ctx
 		go s.handleConn(connID, conn, log)
 	}
 }

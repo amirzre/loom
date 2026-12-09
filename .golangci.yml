@@ -4,12 +4,12 @@ run:
   timeout: 5m
 
 linters:
+  default: none
   enable:
     - errcheck
     - govet
     - staticcheck
     - gosec
-    - gofmt
     - ineffassign
     - unused
 
@@ -18,7 +18,16 @@ linters:
       enable-all: false
   
   exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
     rules:
+      - path: _test\.go
+        linters:
+          - errcheck
       - path: _test\.go
         linters:
           - gosec
@@ -27,3 +36,10 @@ linters:
 formatters:
   enable:
     - gofmt
+    - goimports
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
