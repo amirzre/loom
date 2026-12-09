@@ -41,6 +41,7 @@ backend:
 	if cfg.Listen != "127.0.0.1:5432" {
 		t.Errorf("Listen = %q; want 127.0.0.1:5432", cfg.Listen)
 	}
+	//nolint:gosec // test fixture, not a real credential
 	if string(cfg.Backend.DSN) != "postgres://loom:loom@localhost:5432/loomdev" {
 		t.Errorf("Backend.DSN not expanded correctly; got %q", cfg.Backend.DSN)
 	}

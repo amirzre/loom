@@ -295,11 +295,16 @@ func TestPoolClosingSocketStillConsumesCapacity(t *testing.T) {
 }
 
 func BenchmarkPoolAcquireRelease(b *testing.B) {
-	p := NewPool(dialFunc(func(context.Context) (Backend, error) { return &limitedBackend{}, nil }), PoolConfig{MaxSize: 1}, logging.New(logging.Config{Level: "error"}))
+	p := NewPool(
+		dialFunc(func(context.Context) (Backend, error) { return &limitedBackend{}, nil }),
+		PoolConfig{MaxSize: 1},
+		logging.New(logging.Config{Level: "error"}),
+	)
 	defer p.Close()
+
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+
+	for b.Loop() {
 		lease, err := p.Acquire(context.Background())
 		if err != nil {
 			b.Fatal(err)
