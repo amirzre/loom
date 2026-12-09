@@ -6,6 +6,9 @@ build:
 test:
 	go test -race ./...
 
+test-integration:
+	go test -tags=integration -race -count=1 ./test/integration/...
+
 lint:
 	golangci-lint run ./...
 
