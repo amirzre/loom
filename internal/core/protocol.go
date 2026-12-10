@@ -26,6 +26,13 @@ type AdapterSession interface {
 
 // QueryRecord is engine-neutral observability data for an execution or failed attempt.
 type QueryRecord struct {
+	// SessionID identifies the owning client lifecycle.
+	SessionID string
+
+	// Parameters contains opted-in bounded Bind values. Structural logging
+	// excludes them.
+	Parameters QueryParameters
+
 	// SQL is transient input for normalization. Never log it or retain it in history.
 	SQL string
 

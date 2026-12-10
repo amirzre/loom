@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -220,7 +221,7 @@ func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
 
 	defer func() { s.mu.Lock(); delete(s.closers, connID); s.mu.Unlock() }()
 	if s.cfg.Adapter != nil {
-		_ = s.serveProtocol(ctx, client, log)
+		_ = s.serveProtocol(ctx, client, log, strconv.FormatUint(connID, 10))
 	} else {
 		upstream, err := (&net.Dialer{Timeout: s.cfg.dialTimeout()}).DialContext(ctx, "tcp", s.cfg.BackendAddr)
 		if err != nil {
@@ -247,7 +248,12 @@ func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
 //
 // Raw SQL and backend error text are never logged: query records are reduced to
 // safe fingerprint metadata, and error details log only their Go type.
-func (s *Server) serveProtocol(ctx context.Context, client net.Conn, log *slog.Logger) (resultErr error) {
+func (s *Server) serveProtocol(
+	ctx context.Context,
+	client net.Conn,
+	log *slog.Logger,
+	sessionID string,
+) (resultErr error) {
 	session, err := s.cfg.Adapter.Accept(ctx, client)
 	if err != nil {
 		log.Warn("protocol handshake failed")
@@ -264,6 +270,8 @@ func (s *Server) serveProtocol(ctx context.Context, client net.Conn, log *slog.L
 	}()
 
 	err = session.RunLoop(ctx, func(qr QueryRecord) {
+		qr.SessionID = sessionID
+
 		shapes := qr.Fingerprints
 		if len(shapes) == 0 {
 			shapes = FingerprintSQL(qr.SQL)
@@ -272,6 +280,7 @@ func (s *Server) serveProtocol(ctx context.Context, client net.Conn, log *slog.L
 
 		observation := s.cfg.QueryMonitor.Observe(qr)
 		queryLog := queryLogFor(log, qr).With(
+			"session_id", sessionID,
 			"slow", observation.Slow,
 			"anomalous", observation.Anomalous,
 			"baseline_samples", observation.Samples,

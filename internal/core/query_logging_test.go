@@ -36,7 +36,7 @@ func TestQueryLoggingNeverExposesLiteralsOrBackendErrors(t *testing.T) {
 		{SQL: "SELECT 1; SELECT 2"},
 	}}}, logger)
 
-	if err := server.serveProtocol(context.Background(), nil, logger); err != nil {
+	if err := server.serveProtocol(context.Background(), nil, logger, "test"); err != nil {
 		t.Fatal(err)
 	}
 

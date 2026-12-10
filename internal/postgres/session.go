@@ -20,13 +20,14 @@ type parseDef struct {
 }
 
 type operation struct {
-	kind    byte
-	name    string
-	target  byte
-	sql     string
-	parse   parseDef
-	started time.Time
-	rows    int64
+	parameters []core.QueryParameter
+	kind       byte
+	name       string
+	target     byte
+	sql        string
+	parse      parseDef
+	started    time.Time
+	rows       int64
 }
 
 // session owns client protocol state and a transaction-scoped core lease.
@@ -46,6 +47,7 @@ type session struct {
 	prepared        map[string]parseDef
 	preparedBytes   int
 	portals         map[string]string
+	parameters      map[string][]core.QueryParameter
 	portalBytes     int
 	clientWriteTime time.Duration
 
@@ -365,6 +367,7 @@ func (s *session) finish(ctx context.Context, state core.TransactionState) error
 		if state == core.TransactionIdle {
 			s.current = nil
 			clear(s.portals)
+			clear(s.parameters)
 			s.portalBytes = 0
 		}
 		if err != nil {
@@ -632,10 +635,16 @@ func (s *session) trackOperation(msg pgproto3.FrontendMessage) error {
 		op.kind = 'B'
 		op.name = m.DestinationPortal
 		op.sql = s.statementSQL(m.PreparedStatement)
+		if s.cfg.CaptureParameters {
+			op.parameters = captureBindParameters(m)
+		}
 
 	case *pgproto3.Execute:
 		op.kind = 'E'
 		op.sql = s.portalSQL(m.Portal)
+		if s.cfg.CaptureParameters {
+			op.parameters = s.portalParameters(m.Portal)
+		}
 
 	case *pgproto3.Describe:
 		op.sql = s.messageSQL(m)
@@ -792,7 +801,11 @@ func (s *session) drainExtended(
 
 			case 'B':
 				old, exists := s.portals[op.name]
-				nextBytes := s.portalBytes - len(old) + len(op.sql)
+				nextBytes := s.portalBytes -
+					len(old) +
+					len(op.sql) -
+					parameterBytes(s.parameters[op.name]) +
+					parameterBytes(op.parameters)
 				if !exists {
 					nextBytes += len(op.name)
 				}
@@ -801,6 +814,12 @@ func (s *session) drainExtended(
 				}
 				s.portalBytes = nextBytes
 				s.portals[op.name] = op.sql
+				if s.cfg.CaptureParameters {
+					if s.parameters == nil {
+						s.parameters = make(map[string][]core.QueryParameter)
+					}
+					s.parameters[op.name] = op.parameters
+				}
 
 			case 'C':
 				if op.target == 'S' {
@@ -810,9 +829,12 @@ func (s *session) drainExtended(
 					delete(s.prepared, op.name)
 				} else {
 					if old, ok := s.portals[op.name]; ok {
-						s.portalBytes -= len(op.name) + len(old)
+						s.portalBytes -= len(op.name) +
+							len(old) +
+							parameterBytes(s.parameters[op.name])
 					}
 					delete(s.portals, op.name)
+					delete(s.parameters, op.name)
 				}
 
 			case 'E':
@@ -823,6 +845,7 @@ func (s *session) drainExtended(
 
 				records = append(records, core.QueryRecord{
 					SQL:             op.sql,
+					Parameters:      op.parameters,
 					Fingerprints:    core.FingerprintSQL(op.sql),
 					Backend:         s.current.Addr(),
 					Duration:        duration,
@@ -905,9 +928,13 @@ func (s *session) extendedFailure(err error, started time.Time) core.QueryRecord
 	}
 
 	if len(s.pending) > 0 {
-		qr.SQL = s.pending[0].sql
-		qr.RowCount = s.pending[0].rows
-		qr.Duration = time.Since(s.pending[0].started)
+		failed := s.pending[0]
+		qr.SQL = failed.sql
+		qr.RowCount = failed.rows
+		qr.Duration = time.Since(failed.started)
+		if failed.kind == 'B' || failed.kind == 'E' {
+			qr.Parameters = failed.parameters
+		}
 	}
 	if !s.admissionStarted.IsZero() {
 		qr.Duration = time.Since(s.admissionStarted)

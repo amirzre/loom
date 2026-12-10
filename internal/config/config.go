@@ -99,6 +99,14 @@ type PoolConfig struct {
 
 // QueryInsightsConfig controls bounded backend-latency classification.
 type QueryInsightsConfig struct {
+	// HistorySize defaults to 1000 retained observations and must be in
+	// [1,10000].
+	HistorySize int `yaml:"history_size"`
+
+	// CaptureParameters defaults to false. Opt-in history values are capped to
+	// 32 parameters and 4096 bytes total.
+	CaptureParameters bool `yaml:"capture_parameters"`
+
 	// SlowThreshold defaults to 1s; only backend duration is compared.
 	SlowThreshold Duration `yaml:"slow_threshold"`
 	// AnomalyMultiplier defaults to 3 and must be finite, greater than 1, and at
@@ -159,6 +167,7 @@ func Load(path string) (*Config, error) {
 	dec.KnownFields(true)
 
 	cfg := Config{Queries: QueryInsightsConfig{
+		HistorySize:       1000,
 		SlowThreshold:     Duration{time.Second},
 		AnomalyMultiplier: 3,
 		MinSamples:        20,
@@ -204,6 +213,7 @@ func validate(cfg *Config) error {
 	var errs []string
 
 	monitorCfg := core.QueryMonitorConfig{
+		HistorySize:       cfg.Queries.HistorySize,
 		SlowThreshold:     cfg.Queries.SlowThreshold.Duration,
 		AnomalyMultiplier: cfg.Queries.AnomalyMultiplier,
 		MinSamples:        cfg.Queries.MinSamples,

@@ -17,6 +17,10 @@ const defaultMaxMessageSize = 256 * 1024 * 1024
 
 // AdapterConfig configures direct authenticated relay or explicit transaction pooling.
 type AdapterConfig struct {
+	// CaptureParameters explicitly enables bounded Bind parameter snapshots.
+	// False is the default.
+	CaptureParameters bool
+
 	// MaxMessageSize bounds individual messages and extended batches; zero uses 256 MiB.
 	MaxMessageSize int
 	// BackendAddr is the upstream address for direct authentication relay.

@@ -16,7 +16,9 @@ func TestQueryInsightsConfigDefaultsAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if cfg.Queries.SlowThreshold.Duration != time.Second ||
+	if cfg.Queries.HistorySize != 1000 ||
+		cfg.Queries.CaptureParameters ||
+		cfg.Queries.SlowThreshold.Duration != time.Second ||
 		cfg.Queries.AnomalyMultiplier != 3 ||
 		cfg.Queries.MinSamples != 20 ||
 		cfg.Queries.Window != 128 ||
@@ -32,6 +34,8 @@ func TestQueryInsightsConfigDefaultsAndValidation(t *testing.T) {
 		"window: 0",
 		"max_keys: 0",
 		"max_keys: 65536",
+		"history_size: 0",
+		"history_size: 100001",
 	} {
 		_, err := config.Load(writeTemp(t, base+"queries:\n  "+field+"\n"))
 		if err == nil || !strings.Contains(err.Error(), "queries") {

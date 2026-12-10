@@ -9,6 +9,42 @@ import (
 	"time"
 )
 
+func TestServerRecordsHistoryWithSessionID(t *testing.T) {
+	var out bytes.Buffer
+
+	logger := slog.New(slog.NewJSONHandler(&out, nil))
+	monitor, err := NewQueryMonitor(QueryMonitorConfig{HistorySize: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := NewServer(ServerConfig{
+		QueryMonitor: monitor,
+		Adapter: queryRecordsAdapter{records: []QueryRecord{{
+			SQL:             "SELECT $1",
+			Backend:         "db",
+			BackendDuration: 2 * time.Millisecond,
+			QueueDuration:   time.Millisecond,
+			ClientDuration:  3 * time.Millisecond,
+			Duration:        6 * time.Millisecond,
+			RowCount:        1,
+		}}},
+	}, logger)
+
+	if err := server.serveProtocol(context.Background(), nil, logger, "session-7"); err != nil {
+		t.Fatal(err)
+	}
+
+	rows := monitor.Recent(context.Background(), 0)
+	if len(rows) != 1 ||
+		rows[0].SessionID != "session-7" ||
+		rows[0].Backend != "db" ||
+		rows[0].RowCount != 1 ||
+		rows[0].QueueDuration != time.Millisecond {
+		t.Fatalf("history entry: %+v", rows)
+	}
+}
+
 func TestQueryLoggingIncludesClassification(t *testing.T) {
 	var out bytes.Buffer
 
@@ -34,7 +70,7 @@ func TestQueryLoggingIncludesClassification(t *testing.T) {
 		}},
 	}, logger)
 
-	if err := server.serveProtocol(context.Background(), nil, logger); err != nil {
+	if err := server.serveProtocol(context.Background(), nil, logger, "test"); err != nil {
 		t.Fatal(err)
 	}
 

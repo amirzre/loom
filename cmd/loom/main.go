@@ -91,7 +91,11 @@ func cmdRun(args []string) int {
 		shutdownTimeout = 30 * time.Second
 	}
 
-	adapterCfg := postgres.AdapterConfig{BackendAddr: backendAddr, DialTimeout: dialTimeout}
+	adapterCfg := postgres.AdapterConfig{
+		CaptureParameters: cfg.Queries.CaptureParameters,
+		BackendAddr:       backendAddr,
+		DialTimeout:       dialTimeout,
+	}
 
 	var pool *core.Pool
 
@@ -130,6 +134,8 @@ func cmdRun(args []string) int {
 	adapter := postgres.NewAdapter(adapterCfg, logger)
 
 	monitor, err := core.NewQueryMonitor(core.QueryMonitorConfig{
+		HistorySize:       cfg.Queries.HistorySize,
+		CaptureParameters: cfg.Queries.CaptureParameters,
 		SlowThreshold:     cfg.Queries.SlowThreshold.Duration,
 		AnomalyMultiplier: cfg.Queries.AnomalyMultiplier,
 		MinSamples:        cfg.Queries.MinSamples,

@@ -17,6 +17,8 @@ queries:
   min_samples: 20            # samples required before anomaly detection activates
   window: 128                # recent samples per backend/fingerprint pair
   max_keys: 4096             # LRU bound on tracked backend/fingerprint pairs
+  history_size: 1000         # recent observations retained in the ring, max 10000
+  capture_parameters: false  # opt-in Bind values only, max 32 values / 4096 bytes
 
 proxy:
   dial_timeout: "5s"       # max time to connect to the backend per client connection
