@@ -255,13 +255,9 @@ func (s *Server) serveProtocol(ctx context.Context, client net.Conn, log *slog.L
 	err = session.RunLoop(ctx, func(qr QueryRecord) {
 		queryLog := queryLogFor(log, qr)
 		if qr.Err != nil {
-			queryLog.Warn("query failed",
-				"duration_ms", qr.Duration.Milliseconds(),
-				"backend_id", qr.BackendID,
-			)
+			queryLog.Warn("query failed", "backend_id", qr.BackendID)
 		} else {
 			queryLog.Info("query completed",
-				"duration_ms", qr.Duration.Milliseconds(),
 				"rows", qr.RowCount,
 				"backend_id", qr.BackendID,
 			)
@@ -283,7 +279,13 @@ func queryLogFor(log *slog.Logger, qr QueryRecord) *slog.Logger {
 		shapes = FingerprintSQL(qr.SQL)
 	}
 
-	queryLog := log.With("fingerprints", shapes)
+	queryLog := log.With(
+		"fingerprints", shapes,
+		"duration_ms", milliseconds(qr.Duration),
+		"queue_ms", milliseconds(qr.QueueDuration),
+		"backend_ms", milliseconds(qr.BackendDuration),
+		"client_ms", milliseconds(qr.ClientDuration),
+	)
 	if len(shapes) == 1 {
 		queryLog = queryLog.With(
 			"fingerprint", shapes[0].Text,
@@ -291,6 +293,11 @@ func queryLogFor(log *slog.Logger, qr QueryRecord) *slog.Logger {
 		)
 	}
 	return queryLog
+}
+
+// milliseconds converts a duration for human-facing structured logs.
+func milliseconds(d time.Duration) float64 {
+	return float64(d) / float64(time.Millisecond)
 }
 
 // serveRaw is the dumb byte-copy path. Used when no Adapter is configured.

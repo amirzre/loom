@@ -18,13 +18,13 @@ type Adapter interface {
 // AdapterSession relays one client's protocol. It is used by one goroutine.
 type AdapterSession interface {
 	// RunLoop relays messages until disconnect, cancellation, or an unrecoverable
-	// error. onQuery runs synchronously for each completed query cycle.
+	// error. onQuery runs synchronously for each observed execution or failed attempt.
 	RunLoop(ctx context.Context, onQuery func(QueryRecord)) error
 	// Close releases upstream resources after RunLoop returns; it is idempotent.
 	Close() error
 }
 
-// QueryRecord is engine-neutral observability data for a completed query cycle.
+// QueryRecord is engine-neutral observability data for an execution or failed attempt.
 type QueryRecord struct {
 	// SQL is transient input for normalization. Never log it or retain it in history.
 	SQL string
@@ -32,8 +32,22 @@ type QueryRecord struct {
 	// Fingerprints holds safe per-statement shapes. Nil lets the core normalize SQL.
 	Fingerprints []Fingerprint
 
-	// Duration is the monotonic elapsed time for the query cycle.
+	// Duration is the monotonic elapsed time for the observed operation.
 	Duration time.Duration
+
+	// QueueDuration is capacity wait only, excluding dial/check and backend execution.
+	QueueDuration time.Duration
+
+	// ClientDuration is observed request transfer and response-write time, excluding
+	// session idle. It reflects the client's network path, not database latency.
+	ClientDuration time.Duration
+
+	// Backend is the credential-free upstream identity used for baseline grouping.
+	Backend string
+
+	// BackendDuration ends at statement completion/error, excluding acquisition,
+	// cleanup, and measured client writes.
+	BackendDuration time.Duration
 
 	// RowCount counts result rows, excluding command tags.
 	RowCount int64
@@ -55,6 +69,9 @@ func (q QueryRecord) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Any("fingerprints", shapes),
 		slog.Duration("duration", q.Duration),
+		slog.Duration("queue_duration", q.QueueDuration),
+		slog.Duration("backend_duration", q.BackendDuration),
+		slog.Duration("client_duration", q.ClientDuration),
 		slog.Int64("rows", q.RowCount),
 		slog.String("backend_id", q.BackendID),
 		slog.Bool("error", q.Err != nil),

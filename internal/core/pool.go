@@ -83,6 +83,24 @@ func NewPool(dialer BackendDialer, cfg PoolConfig, log *slog.Logger) *Pool {
 // Acquire obtains exclusive ownership until Release. Waiting is bounded in both
 // time and number of callers. Caller cancellation and pool closure interrupt I/O.
 func (p *Pool) Acquire(ctx context.Context) (Backend, error) {
+	backend, _, err := p.AcquireWithTiming(ctx)
+	return backend, err
+}
+
+// AcquisitionTiming separates capacity queueing from connection dial/check I/O.
+// Its zero value describes an acquisition that did not wait for capacity.
+type AcquisitionTiming struct {
+	// QueueDuration is monotonic time waiting for pool capacity, retained on errors.
+	QueueDuration time.Duration
+}
+
+// AcquireWithTiming acquires exclusive ownership and reports only capacity wait
+// as QueueDuration. Dialing and health checks are excluded; errors retain timing.
+func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing AcquisitionTiming, err error) {
+	var queued time.Duration
+
+	defer func() { timing.QueueDuration = queued }()
+
 	p.mu.Lock()
 	cfg := p.cfg
 	p.mu.Unlock()
@@ -99,13 +117,13 @@ func (p *Pool) Acquire(ctx context.Context) (Backend, error) {
 
 	for {
 		if err := acquireCtx.Err(); err != nil {
-			return nil, p.acquireError(ctx, err)
+			return nil, timing, p.acquireError(ctx, err)
 		}
 
 		p.mu.Lock()
 		if p.closed {
 			p.mu.Unlock()
-			return nil, ErrPoolClosed
+			return nil, timing, ErrPoolClosed
 		}
 
 		if len(p.idle) > 0 {
@@ -132,7 +150,7 @@ func (p *Pool) Acquire(ctx context.Context) (Backend, error) {
 			entry.state = stateInUse
 			p.mu.Unlock()
 
-			return entry.backend, nil
+			return entry.backend, timing, nil
 		}
 
 		if len(p.entries)+p.reservations+p.closing < p.cfg.MaxSize {
@@ -158,36 +176,39 @@ func (p *Pool) Acquire(ctx context.Context) (Backend, error) {
 				}
 
 				if closed {
-					return nil, ErrPoolClosed
+					return nil, timing, ErrPoolClosed
 				}
 
 				if acquireCtx.Err() != nil {
-					return nil, p.acquireError(ctx, acquireCtx.Err())
+					return nil, timing, p.acquireError(ctx, acquireCtx.Err())
 				}
 
-				return nil, fmt.Errorf("pool: dial: %w", err)
+				return nil, timing, fmt.Errorf("pool: dial: %w", err)
 			}
 			p.entries = append(p.entries, &poolEntry{backend: b, state: stateInUse})
 			p.mu.Unlock()
 
-			return b, nil
+			return b, timing, nil
 		}
 
 		if cfg.MaxWait == 0 || p.waiters >= cfg.MaxWaiters {
 			p.mu.Unlock()
 			p.log.Warn("pool exhausted")
 
-			return nil, ErrExhausted
+			return nil, timing, ErrExhausted
 		}
 
 		changed := p.changed
 		p.waiters++
 		p.mu.Unlock()
 
+		waitStarted := time.Now()
 		select {
 		case <-changed:
 		case <-acquireCtx.Done():
 		}
+		queued += time.Since(waitStarted)
+
 		p.mu.Lock()
 		p.waiters--
 		p.mu.Unlock()

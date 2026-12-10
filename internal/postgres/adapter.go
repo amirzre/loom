@@ -76,18 +76,32 @@ func (a *Adapter) Accept(ctx context.Context, client net.Conn) (core.AdapterSess
 		}
 	}()
 
-	cb := pgproto3.NewBackend(client, client)
+	reader := &queryReader{source: client, startup: true}
+	cb := pgproto3.NewBackend(reader, client)
 	cb.SetMaxBodyLen(a.cfg.MaxMessageSize)
 
 	startup, err := receiveStartup(cb, client)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: startup: %w", err)
 	}
+	reader.startup = false
 
-	s := &session{clientBackend: cb, clientConn: client, cfg: a.cfg, log: a.log, prepared: make(map[string]parseDef), portals: make(map[string]string)}
+	s := &session{
+		clientReader:  reader,
+		clientBackend: cb,
+		clientConn:    client,
+		cfg:           a.cfg,
+		log:           a.log,
+		prepared:      make(map[string]parseDef),
+		portals:       make(map[string]string),
+	}
 	if a.cfg.Pool != nil {
 		if err := a.validateStartup(startup); err != nil {
-			cb.Send(&pgproto3.ErrorResponse{Severity: "FATAL", Code: "28000", Message: "startup identity or settings not allowed by transaction pool"})
+			cb.Send(&pgproto3.ErrorResponse{
+				Severity: "FATAL",
+				Code:     "28000",
+				Message:  "startup identity or settings not allowed by transaction pool",
+			})
 			_ = cb.Flush()
 			return nil, err
 		}
@@ -110,7 +124,8 @@ func (a *Adapter) Accept(ctx context.Context, client net.Conn) (core.AdapterSess
 		stopOutput := interruptIO(outputCtx, client)
 		defer stopOutput()
 
-		if encoding := startup.Parameters["client_encoding"]; encoding != "" && encoding != b.ParameterStatuses()["client_encoding"] {
+		encoding := startup.Parameters["client_encoding"]
+		if encoding != "" && encoding != b.ParameterStatuses()["client_encoding"] {
 			_ = s.Close()
 			return nil, fmt.Errorf("postgres: client encoding differs from pool")
 		}
