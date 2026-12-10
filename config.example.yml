@@ -11,6 +11,13 @@ log:
   level: "info"    # debug | info | warn | error
   format: "text"   # json | text
 
+queries:
+  slow_threshold: "1s"      # backend round-trip ceiling, not queue or client time
+  anomaly_multiplier: 3      # flag when backend time exceeds this multiple of the shape's p95
+  min_samples: 20            # samples required before anomaly detection activates
+  window: 128                # recent samples per backend/fingerprint pair
+  max_keys: 4096             # LRU bound on tracked backend/fingerprint pairs
+
 proxy:
   dial_timeout: "5s"       # max time to connect to the backend per client connection
   shutdown_timeout: "30s"  # grace period on SIGTERM before force-closing connections

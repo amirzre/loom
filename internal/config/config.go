@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
 	"go.yaml.in/yaml/v3"
 )
@@ -96,12 +97,30 @@ type PoolConfig struct {
 	IdleInTransactionTimeout Duration `yaml:"idle_in_transaction_timeout"`
 }
 
+// QueryInsightsConfig controls bounded backend-latency classification.
+type QueryInsightsConfig struct {
+	// SlowThreshold defaults to 1s; only backend duration is compared.
+	SlowThreshold Duration `yaml:"slow_threshold"`
+	// AnomalyMultiplier defaults to 3 and must be finite, greater than 1, and at
+	// most 1000.
+	AnomalyMultiplier float64 `yaml:"anomaly_multiplier"`
+	// MinSamples defaults to 20 prior successful samples, at most Window.
+	MinSamples int `yaml:"min_samples"`
+	// Window defaults to 128 recent samples and is bounded to 1024.
+	Window int `yaml:"window"`
+	// MaxKeys defaults to 4096 backend/fingerprint keys. Total sample slots are
+	// bounded to 1048576.
+	MaxKeys int `yaml:"max_keys"`
+}
+
 // Config is Loom's single source of truth for runtime configuration.
 type Config struct {
 	// Listen is the address Loom binds for client connections,
 	Listen string `yaml:"listen"`
 	// Backend configures the single upstream database server.
 	Backend BackendConfig `yaml:"backend"`
+	// Queries configures query latency baselines and classification.
+	Queries QueryInsightsConfig `yaml:"queries"`
 	// Log controls structured log output.
 	Log LogConfig `yaml:"log"`
 	// Proxy holds proxy-level tunables (timeouts, etc.).
@@ -115,6 +134,7 @@ func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("listen", c.Listen),
 		slog.Any("backend", c.Backend),
+		slog.Any("queries", c.Queries),
 		slog.Any("log", c.Log),
 		slog.Any("proxy", c.Proxy),
 		slog.Any("pool", c.Pool),
@@ -138,7 +158,13 @@ func Load(path string) (*Config, error) {
 	dec := yaml.NewDecoder(bytes.NewReader([]byte(expanded)))
 	dec.KnownFields(true)
 
-	var cfg Config
+	cfg := Config{Queries: QueryInsightsConfig{
+		SlowThreshold:     Duration{time.Second},
+		AnomalyMultiplier: 3,
+		MinSamples:        20,
+		Window:            128,
+		MaxKeys:           4096,
+	}}
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("config: parse %q: %w", path, err)
 	}
@@ -176,6 +202,17 @@ func expandEnvVars(s string) (string, error) {
 // optional fields, when specified, hold valid values.
 func validate(cfg *Config) error {
 	var errs []string
+
+	monitorCfg := core.QueryMonitorConfig{
+		SlowThreshold:     cfg.Queries.SlowThreshold.Duration,
+		AnomalyMultiplier: cfg.Queries.AnomalyMultiplier,
+		MinSamples:        cfg.Queries.MinSamples,
+		Window:            cfg.Queries.Window,
+		MaxKeys:           cfg.Queries.MaxKeys,
+	}
+	if err := monitorCfg.Validate(); err != nil {
+		errs = append(errs, "queries: "+err.Error())
+	}
 
 	if strings.TrimSpace(cfg.Listen) == "" {
 		errs = append(errs, `"listen" is required`)
@@ -220,10 +257,18 @@ func validate(cfg *Config) error {
 	}
 	if cfg.Pool.Enabled {
 		if !cfg.Pool.AllowUnauthenticatedClients {
-			errs = append(errs, `"pool.enabled" requires explicit "pool.allow_unauthenticated_clients: true" until client authentication is available`)
+			errs = append(errs,
+				`"pool.enabled" requires explicit `+
+					`"pool.allow_unauthenticated_clients: true" until client authentication is available`,
+			)
 		}
+
 		u, err := url.Parse(string(cfg.Backend.DSN))
-		if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" || u.Hostname() == "" || u.User.Username() == "" || strings.Trim(u.Path, "/") == "" {
+		if err != nil ||
+			u.Scheme != "postgres" && u.Scheme != "postgresql" ||
+			u.Hostname() == "" ||
+			u.User.Username() == "" ||
+			strings.Trim(u.Path, "/") == "" {
 			errs = append(errs, `"backend.dsn" must be a postgres URL with host, user, and database for pooling`)
 		} else {
 			for _, key := range []string{"user", "dbname", "database", "host", "port", "service", "servicefile"} {

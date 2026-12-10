@@ -96,8 +96,12 @@ func cmdRun(args []string) int {
 	var pool *core.Pool
 
 	if cfg.Pool.Enabled {
-		pool = core.NewPool(postgres.NewDialer(string(cfg.Backend.DSN), backendAddr, 0), core.PoolConfig{
-			MaxSize: cfg.Pool.MaxSize, MaxWait: cfg.Pool.MaxWait.Duration, MaxWaiters: cfg.Pool.MaxWaiters, OperationTimeout: dialTimeout,
+		dialer := postgres.NewDialer(string(cfg.Backend.DSN), backendAddr, 0)
+		pool = core.NewPool(dialer, core.PoolConfig{
+			MaxSize:          cfg.Pool.MaxSize,
+			MaxWait:          cfg.Pool.MaxWait.Duration,
+			MaxWaiters:       cfg.Pool.MaxWaiters,
+			OperationTimeout: dialTimeout,
 		}, logger)
 
 		defer func() {
@@ -117,12 +121,28 @@ func cmdRun(args []string) int {
 		adapterCfg.User = identity.User.Username()
 		adapterCfg.Database = identity.Path[1:]
 		adapterCfg.Session = core.SessionConfig{IdleInTransactionTimeout: cfg.Pool.IdleInTransactionTimeout.Duration}
-		logger.Warn("pooled client authentication explicitly disabled", "user", adapterCfg.User, "database", adapterCfg.Database)
+		logger.Warn("pooled client authentication explicitly disabled",
+			"user", adapterCfg.User,
+			"database", adapterCfg.Database,
+		)
 	}
 
 	adapter := postgres.NewAdapter(adapterCfg, logger)
 
+	monitor, err := core.NewQueryMonitor(core.QueryMonitorConfig{
+		SlowThreshold:     cfg.Queries.SlowThreshold.Duration,
+		AnomalyMultiplier: cfg.Queries.AnomalyMultiplier,
+		MinSamples:        cfg.Queries.MinSamples,
+		Window:            cfg.Queries.Window,
+		MaxKeys:           cfg.Queries.MaxKeys,
+	})
+	if err != nil {
+		logger.Error("query monitor configuration invalid", "err", err)
+		return 1
+	}
+
 	srv := core.NewServer(core.ServerConfig{
+		QueryMonitor:    monitor,
 		ListenAddr:      cfg.Listen,
 		BackendAddr:     backendAddr,
 		DialTimeout:     dialTimeout,

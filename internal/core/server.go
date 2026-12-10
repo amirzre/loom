@@ -32,6 +32,10 @@ type ServerConfig struct {
 
 	// Adapter provides protocol-aware sessions. Nil uses raw TCP forwarding.
 	Adapter Adapter
+
+	// QueryMonitor classifies executions against rolling per-shape baselines.
+	// Nil constructs an independent monitor with default limits.
+	QueryMonitor *QueryMonitor
 }
 
 func (c ServerConfig) dialTimeout() time.Duration {
@@ -75,6 +79,13 @@ type Server struct {
 func NewServer(cfg ServerConfig, log *slog.Logger) *Server {
 	if log == nil {
 		panic("core: NewServer called with nil logger")
+	}
+	if cfg.QueryMonitor == nil {
+		monitor, err := NewQueryMonitor(QueryMonitorConfig{})
+		if err != nil {
+			panic("core: invalid default query monitor: " + err.Error())
+		}
+		cfg.QueryMonitor = monitor
 	}
 	return &Server{
 		cfg:     cfg,
@@ -253,10 +264,30 @@ func (s *Server) serveProtocol(ctx context.Context, client net.Conn, log *slog.L
 	}()
 
 	err = session.RunLoop(ctx, func(qr QueryRecord) {
-		queryLog := queryLogFor(log, qr)
-		if qr.Err != nil {
+		shapes := qr.Fingerprints
+		if len(shapes) == 0 {
+			shapes = FingerprintSQL(qr.SQL)
+		}
+		qr.Fingerprints = shapes
+
+		observation := s.cfg.QueryMonitor.Observe(qr)
+		queryLog := queryLogFor(log, qr).With(
+			"slow", observation.Slow,
+			"anomalous", observation.Anomalous,
+			"baseline_samples", observation.Samples,
+			"baseline_p50_ms", milliseconds(observation.P50),
+			"baseline_p95_ms", milliseconds(observation.P95),
+		)
+
+		switch {
+		case qr.Err != nil:
 			queryLog.Warn("query failed", "backend_id", qr.BackendID)
-		} else {
+		case observation.Slow || observation.Anomalous:
+			queryLog.Warn("query completed",
+				"rows", qr.RowCount,
+				"backend_id", qr.BackendID,
+			)
+		default:
 			queryLog.Info("query completed",
 				"rows", qr.RowCount,
 				"backend_id", qr.BackendID,
