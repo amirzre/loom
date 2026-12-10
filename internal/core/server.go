@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,6 +33,10 @@ type ServerConfig struct {
 
 	// Adapter provides protocol-aware sessions. Nil uses raw TCP forwarding.
 	Adapter Adapter
+
+	// QueryMonitor classifies executions against rolling per-shape baselines.
+	// Nil constructs an independent monitor with default limits.
+	QueryMonitor *QueryMonitor
 }
 
 func (c ServerConfig) dialTimeout() time.Duration {
@@ -75,6 +80,13 @@ type Server struct {
 func NewServer(cfg ServerConfig, log *slog.Logger) *Server {
 	if log == nil {
 		panic("core: NewServer called with nil logger")
+	}
+	if cfg.QueryMonitor == nil {
+		monitor, err := NewQueryMonitor(QueryMonitorConfig{})
+		if err != nil {
+			panic("core: invalid default query monitor: " + err.Error())
+		}
+		cfg.QueryMonitor = monitor
 	}
 	return &Server{
 		cfg:     cfg,
@@ -209,7 +221,7 @@ func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
 
 	defer func() { s.mu.Lock(); delete(s.closers, connID); s.mu.Unlock() }()
 	if s.cfg.Adapter != nil {
-		s.serveProtocol(ctx, client, log)
+		_ = s.serveProtocol(ctx, client, log, strconv.FormatUint(connID, 10))
 	} else {
 		upstream, err := (&net.Dialer{Timeout: s.cfg.dialTimeout()}).DialContext(ctx, "tcp", s.cfg.BackendAddr)
 		if err != nil {
@@ -233,34 +245,99 @@ func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
 }
 
 // serveProtocol handles one connection using the configured Adapter.
-func (s *Server) serveProtocol(ctx context.Context, client net.Conn, log *slog.Logger) {
+//
+// Raw SQL and backend error text are never logged: query records are reduced to
+// safe fingerprint metadata, and error details log only their Go type.
+func (s *Server) serveProtocol(
+	ctx context.Context,
+	client net.Conn,
+	log *slog.Logger,
+	sessionID string,
+) (resultErr error) {
 	session, err := s.cfg.Adapter.Accept(ctx, client)
 	if err != nil {
 		log.Warn("protocol handshake failed")
-		log.Debug("protocol handshake detail", "err", err)
-		return
+		log.Debug("protocol handshake detail", "error_type", fmt.Sprintf("%T", err))
+		return err
 	}
 
 	defer func() {
 		if err := session.Close(); err != nil {
+			resultErr = errors.Join(resultErr, err)
 			log.Warn("session cleanup failed")
-			log.Debug("session cleanup detail", "err", err)
+			log.Debug("session cleanup detail", "error_type", fmt.Sprintf("%T", err))
 		}
 	}()
 
 	err = session.RunLoop(ctx, func(qr QueryRecord) {
-		if qr.Err != nil {
-			log.Warn("query failed", "duration_ms", qr.Duration.Milliseconds(), "backend_id", qr.BackendID)
-		} else {
-			log.Info("query completed", "duration_ms", qr.Duration.Milliseconds(), "rows", qr.RowCount, "backend_id", qr.BackendID)
+		qr.SessionID = sessionID
+
+		shapes := qr.Fingerprints
+		if len(shapes) == 0 {
+			shapes = FingerprintSQL(qr.SQL)
 		}
-		log.Debug("query detail", "sql", qr.SQL, "err", qr.Err)
+		qr.Fingerprints = shapes
+
+		observation := s.cfg.QueryMonitor.Observe(qr)
+		queryLog := queryLogFor(log, qr).With(
+			"session_id", sessionID,
+			"slow", observation.Slow,
+			"anomalous", observation.Anomalous,
+			"baseline_samples", observation.Samples,
+			"baseline_p50_ms", milliseconds(observation.P50),
+			"baseline_p95_ms", milliseconds(observation.P95),
+		)
+
+		switch {
+		case qr.Err != nil:
+			queryLog.Warn("query failed", "backend_id", qr.BackendID)
+		case observation.Slow || observation.Anomalous:
+			queryLog.Warn("query completed",
+				"rows", qr.RowCount,
+				"backend_id", qr.BackendID,
+			)
+		default:
+			queryLog.Info("query completed",
+				"rows", qr.RowCount,
+				"backend_id", qr.BackendID,
+			)
+		}
 	})
 
 	if err != nil {
 		log.Warn("session ended", "idle_in_transaction", errors.Is(err, ErrIdleInTransaction))
-		log.Debug("session error detail", "err", err)
+		log.Debug("session error detail", "error_type", fmt.Sprintf("%T", err))
 	}
+	return err
+}
+
+// queryLogFor attaches safe fingerprint metadata to a query log entry. It never
+// attaches SQL, parameters, or backend error text.
+func queryLogFor(log *slog.Logger, qr QueryRecord) *slog.Logger {
+	shapes := qr.Fingerprints
+	if len(shapes) == 0 {
+		shapes = FingerprintSQL(qr.SQL)
+	}
+
+	queryLog := log.With(
+		"fingerprints", shapes,
+		"duration_ms", milliseconds(qr.Duration),
+		"queue_ms", milliseconds(qr.QueueDuration),
+		"backend_ms", milliseconds(qr.BackendDuration),
+		"client_ms", milliseconds(qr.ClientDuration),
+	)
+	if len(shapes) == 1 {
+		queryLog = queryLog.With(
+			"fingerprint", shapes[0].Text,
+			"fingerprint_hash", shapes[0].Hash,
+		)
+	}
+	return queryLog
+}
+
+// milliseconds converts a duration for human-facing structured logs.
+func milliseconds(d time.Duration) float64 {
+	return float64(d) / float64(time.Millisecond)
 }
 
 // serveRaw is the dumb byte-copy path. Used when no Adapter is configured.

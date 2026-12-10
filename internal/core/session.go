@@ -64,27 +64,36 @@ func (s *Session) Authenticate() {
 
 // Acquire leases a backend or returns the transaction's existing lease.
 func (s *Session) Acquire(ctx context.Context) (Backend, error) {
+	backend, _, err := s.AcquireWithTiming(ctx)
+	return backend, err
+}
+
+// AcquireWithTiming reports capacity queueing when taking a lease. An existing
+// transaction lease returns zero queue time; failures retain measured wait.
+func (s *Session) AcquireWithTiming(ctx context.Context) (Backend, AcquisitionTiming, error) {
+	var timing AcquisitionTiming
+
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("session: acquire: %w", err)
+		return nil, timing, fmt.Errorf("session: acquire: %w", err)
 	}
 	if s.closed {
-		return nil, ErrSessionClosed
+		return nil, timing, ErrSessionClosed
 	}
 	if !s.authenticated {
-		return nil, fmt.Errorf("session: acquire before authentication")
+		return nil, timing, fmt.Errorf("session: acquire before authentication")
 	}
 	if s.backend != nil {
-		return s.backend, nil
+		return s.backend, timing, nil
 	}
 
-	b, err := s.pool.Acquire(ctx)
+	b, timing, err := s.pool.AcquireWithTiming(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("session: acquire: %w", err)
+		return nil, timing, fmt.Errorf("session: acquire: %w", err)
 	}
 
 	s.backend = b
 	s.log.Debug("session acquired backend", "backend_addr", b.Addr())
-	return b, nil
+	return b, timing, nil
 }
 
 // Complete applies the adapter's authoritative transaction state. Open and failed

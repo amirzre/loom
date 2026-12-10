@@ -44,6 +44,7 @@ func (w *wirePool) serve(conn net.Conn) {
 	be := pgproto3.NewBackend(conn, conn)
 	state := byte('I')
 	prepared := map[string]string{}
+	portals := map[string]string{}
 	failed := false
 
 	for {
@@ -57,7 +58,32 @@ func (w *wirePool) serve(conn net.Conn) {
 			w.mu.Lock()
 			w.commands = append(w.commands, m.String)
 			w.mu.Unlock()
+
 			switch m.String {
+			case "SELECT 1/0; SELECT 2":
+				be.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: "22012", Message: "division by zero"})
+				_ = be.Flush()
+				return
+
+			case "SELECT 1; SELECT disconnect":
+				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
+				if err := be.Flush(); err != nil {
+					return
+				}
+				time.Sleep(30 * time.Millisecond)
+				return
+
+			case "SELECT disconnect":
+				return
+
+			case "SELECT delayed; SELECT fast":
+				time.Sleep(40 * time.Millisecond)
+				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 0")})
+				if err := be.Flush(); err != nil {
+					return
+				}
+				// The final completion below belongs to the second statement.
+
 			case "BEGIN":
 				state = 'T'
 			case "COMMIT", "ROLLBACK":
@@ -72,36 +98,67 @@ func (w *wirePool) serve(conn net.Conn) {
 				be.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("value"), DataTypeOID: 25}}})
 				be.Send(&pgproto3.DataRow{Values: [][]byte{[]byte(m.String)}})
 			}
-			be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
+
+			if m.String != "FAIL" {
+				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
+			}
 			be.Send(&pgproto3.ReadyForQuery{TxStatus: state})
+
 		case *pgproto3.Parse:
-			prepared[m.Name] = m.Query
-			be.Send(&pgproto3.ParseComplete{})
+			if failed {
+				continue
+			}
+			if m.Query == "FAIL_PARSE" {
+				failed = true
+				be.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: "42601", Message: "parse failed"})
+			} else {
+				prepared[m.Name] = m.Query
+				be.Send(&pgproto3.ParseComplete{})
+			}
+
 		case *pgproto3.Bind:
+			if failed {
+				continue
+			}
 			if _, ok := prepared[m.PreparedStatement]; !ok {
 				failed = true
 				be.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: "26000", Message: "prepared statement missing"})
 			} else {
+				portals[m.DestinationPortal] = prepared[m.PreparedStatement]
 				be.Send(&pgproto3.BindComplete{})
 			}
+
 		case *pgproto3.Describe:
 			if !failed {
 				be.Send(&pgproto3.NoData{})
 			}
+
 		case *pgproto3.Execute:
 			if !failed {
+				if portals[m.Portal] == "SELECT delayed" {
+					time.Sleep(30 * time.Millisecond)
+				}
 				be.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("prepared")}})
-				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
+				if portals[m.Portal] == "SELECT fail_rows" {
+					failed = true
+					be.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: "22012", Message: "execution failed"})
+				} else {
+					be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
+				}
 			}
+
 		case *pgproto3.Sync:
 			failed = false
 			be.Send(&pgproto3.ReadyForQuery{TxStatus: state})
+
 		case *pgproto3.Flush:
+
 		case *pgproto3.Close:
 			if m.ObjectType == 'S' {
 				delete(prepared, m.Name)
 			}
 			be.Send(&pgproto3.CloseComplete{})
+
 		default:
 			return
 		}
@@ -130,7 +187,15 @@ func pooledFixture(t *testing.T, max int, idle time.Duration) (*Adapter, *wirePo
 		}
 	})
 
-	a := NewAdapter(AdapterConfig{Pool: pool, AllowUnauthenticatedClients: true, User: "loom", Database: "loomdev", MaxMessageSize: 1024 * 1024, DialTimeout: time.Second, Session: core.SessionConfig{IdleInTransactionTimeout: idle}}, logger)
+	a := NewAdapter(AdapterConfig{
+		Pool:                        pool,
+		AllowUnauthenticatedClients: true,
+		User:                        "loom",
+		Database:                    "loomdev",
+		MaxMessageSize:              1024 * 1024,
+		DialTimeout:                 time.Second,
+		Session:                     core.SessionConfig{IdleInTransactionTimeout: idle},
+	}, logger)
 
 	return a, w, pool
 }
@@ -143,10 +208,19 @@ type wireClient struct {
 }
 
 func pooledClient(t *testing.T, a *Adapter) *wireClient {
+	return pooledClientObserved(t, a, nil)
+}
+
+func pooledClientObserved(t *testing.T, a *Adapter, observe func(core.QueryRecord)) *wireClient {
 	t.Helper()
 	client, server := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &wireClient{fe: pgproto3.NewFrontend(client, client), conn: client, done: make(chan error, 1), records: make(chan core.QueryRecord, 32)}
+	c := &wireClient{
+		fe:      pgproto3.NewFrontend(client, client),
+		conn:    client,
+		done:    make(chan error, 1),
+		records: make(chan core.QueryRecord, 32),
+	}
 
 	go func() {
 		defer server.Close()
@@ -155,7 +229,12 @@ func pooledClient(t *testing.T, a *Adapter) *wireClient {
 			c.done <- err
 			return
 		}
-		err = s.RunLoop(ctx, func(qr core.QueryRecord) { c.records <- qr })
+		err = s.RunLoop(ctx, func(qr core.QueryRecord) {
+			if observe != nil {
+				observe(qr)
+			}
+			c.records <- qr
+		})
 		closeErr := s.Close()
 		c.done <- errors.Join(err, closeErr)
 	}()
@@ -172,7 +251,10 @@ func pooledClient(t *testing.T, a *Adapter) *wireClient {
 	})
 
 	_ = client.SetDeadline(time.Now().Add(3 * time.Second))
-	c.fe.Send(&pgproto3.StartupMessage{ProtocolVersion: pgproto3.ProtocolVersionNumber, Parameters: map[string]string{"user": "loom", "database": "loomdev"}})
+	c.fe.Send(&pgproto3.StartupMessage{
+		ProtocolVersion: pgproto3.ProtocolVersionNumber,
+		Parameters:      map[string]string{"user": "loom", "database": "loomdev"},
+	})
 	if err := c.fe.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +485,11 @@ func TestAdapterPooledAuthRequiresExplicitOptOut(t *testing.T) {
 	pool := core.NewPool(&wirePool{}, core.PoolConfig{}, logger)
 	defer pool.Close()
 
-	for _, cfg := range []AdapterConfig{{Pool: pool}, {Pool: pool, AllowUnauthenticatedClients: true}, {MaxMessageSize: -1}} {
+	for _, cfg := range []AdapterConfig{
+		{Pool: pool},
+		{Pool: pool, AllowUnauthenticatedClients: true},
+		{MaxMessageSize: -1},
+	} {
 		func() {
 			defer func() {
 				if recover() == nil {
@@ -418,7 +504,11 @@ func TestAdapterPooledAuthRequiresExplicitOptOut(t *testing.T) {
 func TestAdapterPooledStartupRestrictions(t *testing.T) {
 	a, _, _ := pooledFixture(t, 1, 0)
 
-	for _, params := range []map[string]string{{"user": "other", "database": "loomdev"}, {"user": "loom", "database": "other"}, {"user": "loom", "database": "loomdev", "options": "-c search_path=other"}} {
+	for _, params := range []map[string]string{
+		{"user": "other", "database": "loomdev"},
+		{"user": "loom", "database": "other"},
+		{"user": "loom", "database": "loomdev", "options": "-c search_path=other"},
+	} {
 		client, server := net.Pipe()
 
 		done := make(chan error, 1)
