@@ -110,7 +110,11 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 				return fmt.Errorf("postgres: simple query before extended Sync")
 			}
 
-			qr := core.QueryRecord{SQL: query.String, BackendID: b.ID()}
+			qr := core.QueryRecord{
+				SQL:          query.String,
+				Fingerprints: core.FingerprintSQL(query.String),
+				BackendID:    b.ID(),
+			}
 			start := time.Now()
 			b.Frontend().Send(query)
 			if err := b.Frontend().Flush(); err != nil {
@@ -447,9 +451,13 @@ func (s *session) drainExtended(untilReady bool) (core.TransactionState, []core.
 			state, err := transactionState(m.TxStatus)
 			return state, records, err
 		case *pgproto3.ErrorResponse:
-			qr := core.QueryRecord{Err: pgconn.ErrorResponseToPgError(m), BackendID: s.current.ID()}
+			qr := core.QueryRecord{
+				Err:       pgconn.ErrorResponseToPgError(m),
+				BackendID: s.current.ID(),
+			}
 			if len(s.pending) > 0 {
 				qr.SQL = s.pending[0].sql
+				qr.Fingerprints = core.FingerprintSQL(qr.SQL)
 				qr.Duration = time.Since(s.pending[0].started)
 			}
 			records = append(records, qr)
@@ -515,7 +523,13 @@ func (s *session) drainExtended(untilReady bool) (core.TransactionState, []core.
 					delete(s.portals, op.name)
 				}
 			case 'E':
-				records = append(records, core.QueryRecord{SQL: op.sql, Duration: time.Since(op.started), RowCount: op.rows, BackendID: s.current.ID()})
+				records = append(records, core.QueryRecord{
+					SQL:          op.sql,
+					Fingerprints: core.FingerprintSQL(op.sql),
+					Duration:     time.Since(op.started),
+					RowCount:     op.rows,
+					BackendID:    s.current.ID(),
+				})
 			}
 		}
 

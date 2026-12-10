@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"time"
 )
@@ -25,14 +26,37 @@ type AdapterSession interface {
 
 // QueryRecord is engine-neutral observability data for a completed query cycle.
 type QueryRecord struct {
-	// SQL is the query text. It must only appear in Debug logs.
+	// SQL is transient input for normalization. Never log it or retain it in history.
 	SQL string
+
+	// Fingerprints holds safe per-statement shapes. Nil lets the core normalize SQL.
+	Fingerprints []Fingerprint
+
 	// Duration is the monotonic elapsed time for the query cycle.
 	Duration time.Duration
+
 	// RowCount counts result rows, excluding command tags.
 	RowCount int64
+
 	// Err describes a database error. Error text may contain sensitive values.
 	Err error
+
 	// BackendID identifies the leased upstream for transaction diagnostics.
 	BackendID string
+}
+
+// LogValue excludes transient SQL and backend error text at every log level.
+func (q QueryRecord) LogValue() slog.Value {
+	shapes := q.Fingerprints
+	if len(shapes) == 0 {
+		shapes = FingerprintSQL(q.SQL)
+	}
+
+	return slog.GroupValue(
+		slog.Any("fingerprints", shapes),
+		slog.Duration("duration", q.Duration),
+		slog.Int64("rows", q.RowCount),
+		slog.String("backend_id", q.BackendID),
+		slog.Bool("error", q.Err != nil),
+	)
 }
