@@ -419,7 +419,7 @@ func BenchmarkQueryFrameReader(b *testing.B) {
 	b.SetBytes(int64(len(wire)))
 	b.ResetTimer()
 
-	for range b.N {
+	for b.Loop() {
 		source.Reset(wire)
 		reader.beginFrame()
 		if _, err := backend.Receive(); err != nil {
