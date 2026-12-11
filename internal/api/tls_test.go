@@ -79,7 +79,7 @@ func TestStartTLSServesAuthenticatedRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
 			t.Fatal(err)
@@ -115,4 +115,6 @@ func TestStartTLSServesAuthenticatedRequests(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status: %d", response.StatusCode)
 	}
+
+	client.CloseIdleConnections()
 }

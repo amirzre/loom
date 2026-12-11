@@ -12,6 +12,7 @@ import (
 
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
+	"github.com/amirzre/loom/internal/metrics"
 )
 
 type testAuth struct{}
@@ -212,6 +213,59 @@ func TestMalformedQueryParameters(t *testing.T) {
 		recorder := serve(t, handler, http.MethodGet, path, "test-token")
 		if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "invalid") {
 			t.Fatalf("%s: %d %s", path, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestMetricsEndpointAndAdminInstrumentation(t *testing.T) {
+	logger := logging.New(logging.Config{Level: "error"})
+	registry := metrics.New(logger)
+
+	handler, err := New(Config{
+		Version:        "test",
+		Auth:           testAuth{},
+		Metrics:        registry,
+		MetricsHandler: registry.Handler(),
+	}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unauthenticated := serve(t, handler, http.MethodGet, "/api/v1/status", "")
+	if unauthenticated.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status: %d", unauthenticated.Code)
+	}
+
+	authenticated := serve(t, handler, http.MethodGet, "/api/v1/status", "test-token")
+	if authenticated.Code != http.StatusOK {
+		t.Fatalf("authenticated status: %d", authenticated.Code)
+	}
+
+	badLimit := serve(t, handler, http.MethodGet, "/api/v1/queries/recent?limit=bad", "test-token")
+	if badLimit.Code != http.StatusBadRequest {
+		t.Fatalf("bad limit: %d", badLimit.Code)
+	}
+
+	unauthorizedScrape := serve(t, handler, http.MethodGet, "/metrics", "")
+	if unauthorizedScrape.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated metrics: %d", unauthorizedScrape.Code)
+	}
+
+	scrape := serve(t, handler, http.MethodGet, "/metrics", "test-token")
+	if scrape.Code != http.StatusOK {
+		t.Fatalf("metrics: %d %s", scrape.Code, scrape.Body.String())
+	}
+
+	body := scrape.Body.String()
+	for _, want := range []string{
+		`loom_admin_requests_total{method="GET",route="/api/v1/status",status="2xx"} 1`,
+		`loom_admin_requests_total{method="GET",route="/api/v1/status",status="4xx"} 1`,
+		`loom_admin_requests_total{method="GET",route="/api/v1/queries/recent",status="4xx"} 1`,
+		`loom_auth_failures_total{surface="admin_api"} 2`,
+		`loom_admin_request_duration_seconds_count{route="/api/v1/status"} 2`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %s in metrics output", want)
 		}
 	}
 }

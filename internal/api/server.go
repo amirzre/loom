@@ -46,12 +46,21 @@ type Config struct {
 
 	// Auth verifies Bearer tokens. Nil denies every protected request.
 	Auth Authenticator
+
+	// MetricsHandler serves the Prometheus registry behind authentication.
+	MetricsHandler http.Handler
+
+	// Metrics records bounded admin observations. Nil uses NoopMetrics.
+	Metrics core.Metrics
 }
 
 // New builds the admin handler. The caller owns the HTTP server lifecycle.
 func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 	if log == nil {
 		return nil, fmt.Errorf("api: logger is required")
+	}
+	if cfg.Metrics == nil {
+		cfg.Metrics = core.NoopMetrics{}
 	}
 
 	e := echo.NewWithConfig(echo.Config{
@@ -92,17 +101,38 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 		e.GET("/api/v1/queries/"+kind, queryHandler(cfg.Monitor, kind))
 	}
 
+	if cfg.MetricsHandler != nil {
+		e.GET("/metrics", echo.WrapHandler(cfg.MetricsHandler))
+	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
+		route := boundedRoute(r.URL.Path)
+		method := "other"
+		if r.Method == http.MethodGet {
+			method = "GET"
+		}
+		status := http.StatusOK
+
+		defer func() {
+			cfg.Metrics.Counter("loom_admin_requests_total").
+				With(route, method, strconv.Itoa(status/100)+"xx").
+				Add(1)
+			cfg.Metrics.Histogram("loom_admin_request_duration_seconds").
+				With(route).
+				Observe(time.Since(started).Seconds())
+		}()
+
 		w.Header().Set("Cache-Control", "no-store")
 
 		if r.Method != http.MethodGet || r.URL.EscapedPath() != "/healthz" {
 			if err := authenticate(cfg.Auth, r); err != nil {
-				status := http.StatusUnauthorized
+				status = http.StatusUnauthorized
 				if errors.Is(err, ErrBusy) {
 					status = http.StatusTooManyRequests
 				}
 
+				cfg.Metrics.Counter("loom_auth_failures_total").With("admin_api").Add(1)
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(status)
@@ -111,7 +141,8 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 			}
 		}
 
-		e.ServeHTTP(w, r)
+		recorder := &statusWriter{ResponseWriter: w, status: &status}
+		e.ServeHTTP(recorder, r)
 
 		log.Debug("admin request completed",
 			"method", r.Method,
@@ -119,6 +150,30 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 			"duration_ms", milliseconds(time.Since(started)),
 		)
 	}), nil
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status *int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	*w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func boundedRoute(path string) string {
+	switch path {
+	case "/healthz",
+		"/metrics",
+		"/api/v1/status",
+		"/api/v1/pools",
+		"/api/v1/queries/recent",
+		"/api/v1/queries/slow",
+		"/api/v1/queries/anomalous":
+		return path
+	}
+	return "other"
 }
 
 var errMissingCredentials = errors.New("missing credentials")

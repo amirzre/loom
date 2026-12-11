@@ -41,12 +41,22 @@ type PoolConfig struct {
 	MaxWaiters int
 	// OperationTimeout bounds each dial or health check; zero defaults to 5s.
 	OperationTimeout time.Duration
+
+	// Metrics receives bounded local observations. Nil uses NoopMetrics.
+	Metrics Metrics
 }
 
 // Pool exclusively leases reusable backend connections. It owns no goroutines.
 type Pool struct {
 	// snapshot is published atomically so API reads never take mu.
 	snapshot atomic.Pointer[PoolSnapshot]
+
+	metrics       Metrics
+	stateGauges   [4]Gauge
+	waitMetric    Histogram
+	acquireMetric Histogram
+	healthMetric  Histogram
+	healthGauge   Gauge
 
 	mu           sync.Mutex
 	cfg          PoolConfig
@@ -80,8 +90,30 @@ func NewPool(dialer BackendDialer, cfg PoolConfig, log *slog.Logger) *Pool {
 	if cfg.OperationTimeout == 0 {
 		cfg.OperationTimeout = 5 * time.Second
 	}
+	if cfg.Metrics == nil {
+		cfg.Metrics = NoopMetrics{}
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &Pool{cfg: cfg, dialer: dialer, log: log, changed: make(chan struct{}), ctx: ctx, cancel: cancel}
+	p := &Pool{
+		cfg:     cfg,
+		dialer:  dialer,
+		log:     log,
+		metrics: cfg.Metrics,
+		changed: make(chan struct{}),
+		ctx:     ctx,
+		cancel:  cancel,
+	}
+
+	for i, state := range []string{"idle", "in_use", "checking", "closing"} {
+		p.stateGauges[i] = p.metrics.Gauge("loom_pool_connections").With("primary", state)
+	}
+	p.waitMetric = p.metrics.Histogram("loom_pool_wait_duration_seconds").With("primary")
+	p.acquireMetric = p.metrics.Histogram("loom_pool_acquire_duration_seconds").With("primary")
+	p.healthMetric = p.metrics.Histogram("loom_backend_health_check_duration_seconds").With("primary")
+	p.healthGauge = p.metrics.Gauge("loom_backend_healthy").With("primary")
+	p.healthGauge.Set(0)
+
 	p.publishSnapshot()
 	return p
 }
@@ -104,8 +136,26 @@ type AcquisitionTiming struct {
 // as QueueDuration. Dialing and health checks are excluded; errors retain timing.
 func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing AcquisitionTiming, err error) {
 	var queued time.Duration
+	started := time.Now()
 
 	defer func() { timing.QueueDuration = queued }()
+	defer func() {
+		p.waitMetric.Observe(queued.Seconds())
+		p.acquireMetric.Observe(time.Since(started).Seconds())
+
+		outcome := "success"
+		if err != nil {
+			outcome = "error"
+			if errors.Is(err, ErrExhausted) || errors.Is(err, context.DeadlineExceeded) {
+				outcome = "timeout"
+			}
+			p.metrics.Counter("loom_errors_total").With("pool").Add(1)
+			if errors.Is(err, ErrExhausted) {
+				p.metrics.Counter("loom_pool_exhausted_total").With("primary").Add(1)
+			}
+		}
+		p.metrics.Counter("loom_pool_acquire_total").With("primary", outcome).Add(1)
+	}()
 
 	p.mu.Lock()
 	cfg := p.cfg
@@ -140,7 +190,15 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 			p.mu.Unlock()
 
 			checkCtx, checkCancel := context.WithTimeout(acquireCtx, cfg.OperationTimeout)
+			checkStarted := time.Now()
 			err := entry.backend.Ping(checkCtx)
+			p.healthMetric.Observe(time.Since(checkStarted).Seconds())
+			if err != nil {
+				p.healthGauge.Set(0)
+				p.metrics.Counter("loom_errors_total").With("health").Add(1)
+			} else {
+				p.healthGauge.Set(1)
+			}
 			checkCancel()
 
 			p.mu.Lock()
@@ -168,6 +226,12 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 
 			dialCtx, dialCancel := context.WithTimeout(acquireCtx, cfg.OperationTimeout)
 			b, err := p.dialer.Dial(dialCtx)
+			if err != nil {
+				p.healthGauge.Set(0)
+				p.metrics.Counter("loom_errors_total").With("dial").Add(1)
+			} else {
+				p.healthGauge.Set(1)
+			}
 			dialCancel()
 
 			p.mu.Lock()
@@ -390,6 +454,11 @@ func (p *Pool) publishSnapshot() {
 		Waiters:      p.waiters,
 		Closed:       p.closed,
 	})
+
+	p.stateGauges[0].Set(float64(len(p.idle)))
+	p.stateGauges[1].Set(float64(inUse))
+	p.stateGauges[2].Set(float64(checking))
+	p.stateGauges[3].Set(float64(p.closing))
 }
 func (p *Pool) removeEntry(e *poolEntry) {
 	e.state = stateClosing

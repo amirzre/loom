@@ -15,6 +15,7 @@ import (
 	"github.com/amirzre/loom/internal/config"
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
+	"github.com/amirzre/loom/internal/metrics"
 	"github.com/amirzre/loom/internal/postgres"
 )
 
@@ -86,6 +87,7 @@ func cmdRun(args []string) int {
 		Level:  cfg.Log.Level,
 		Format: logging.Format(cfg.Log.Format),
 	})
+	registry := metrics.New(logger)
 
 	backendAddr, err := cfg.Backend.Addr()
 	if err != nil {
@@ -118,6 +120,7 @@ func cmdRun(args []string) int {
 			MaxWait:          cfg.Pool.MaxWait.Duration,
 			MaxWaiters:       cfg.Pool.MaxWaiters,
 			OperationTimeout: dialTimeout,
+			Metrics:          registry,
 		}, logger)
 
 		defer func() {
@@ -146,6 +149,7 @@ func cmdRun(args []string) int {
 	adapter := postgres.NewAdapter(adapterCfg, logger)
 
 	monitor, err := core.NewQueryMonitor(core.QueryMonitorConfig{
+		Metrics:           registry,
 		HistorySize:       cfg.Queries.HistorySize,
 		CaptureParameters: cfg.Queries.CaptureParameters,
 		SlowThreshold:     cfg.Queries.SlowThreshold.Duration,
@@ -160,6 +164,7 @@ func cmdRun(args []string) int {
 	}
 
 	srv := core.NewServer(core.ServerConfig{
+		Metrics:         registry,
 		QueryMonitor:    monitor,
 		ListenAddr:      cfg.Listen,
 		BackendAddr:     backendAddr,
@@ -183,11 +188,13 @@ func cmdRun(args []string) int {
 		}
 
 		handler, err := api.New(api.Config{
-			Version: version,
-			Server:  srv,
-			Pool:    pool,
-			Monitor: monitor,
-			Auth:    verifier,
+			Version:        version,
+			Server:         srv,
+			Pool:           pool,
+			Monitor:        monitor,
+			Auth:           verifier,
+			MetricsHandler: registry.Handler(),
+			Metrics:        registry,
 		}, logger)
 		if err != nil {
 			logger.Error("admin API initialization failed", "err", err)
