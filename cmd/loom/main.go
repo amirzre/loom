@@ -10,9 +10,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/amirzre/loom/internal/api"
+	"github.com/amirzre/loom/internal/auth"
 	"github.com/amirzre/loom/internal/config"
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
+	"github.com/amirzre/loom/internal/metrics"
 	"github.com/amirzre/loom/internal/postgres"
 )
 
@@ -32,6 +35,16 @@ func run(args []string) int {
 	}
 
 	switch args[0] {
+	case "hash-admin-token":
+		if len(args) != 1 {
+			return 1
+		}
+		if err := auth.HashToken(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "loom: token hashing failed; supply one 1-72 byte token on stdin")
+			return 1
+		}
+		return 0
+
 	case "version":
 		fmt.Printf("loom %s\n", version)
 		return 0
@@ -74,6 +87,7 @@ func cmdRun(args []string) int {
 		Level:  cfg.Log.Level,
 		Format: logging.Format(cfg.Log.Format),
 	})
+	registry := metrics.New(logger)
 
 	backendAddr, err := cfg.Backend.Addr()
 	if err != nil {
@@ -106,6 +120,7 @@ func cmdRun(args []string) int {
 			MaxWait:          cfg.Pool.MaxWait.Duration,
 			MaxWaiters:       cfg.Pool.MaxWaiters,
 			OperationTimeout: dialTimeout,
+			Metrics:          registry,
 		}, logger)
 
 		defer func() {
@@ -134,6 +149,7 @@ func cmdRun(args []string) int {
 	adapter := postgres.NewAdapter(adapterCfg, logger)
 
 	monitor, err := core.NewQueryMonitor(core.QueryMonitorConfig{
+		Metrics:           registry,
 		HistorySize:       cfg.Queries.HistorySize,
 		CaptureParameters: cfg.Queries.CaptureParameters,
 		SlowThreshold:     cfg.Queries.SlowThreshold.Duration,
@@ -148,6 +164,7 @@ func cmdRun(args []string) int {
 	}
 
 	srv := core.NewServer(core.ServerConfig{
+		Metrics:         registry,
 		QueryMonitor:    monitor,
 		ListenAddr:      cfg.Listen,
 		BackendAddr:     backendAddr,
@@ -155,6 +172,60 @@ func cmdRun(args []string) int {
 		ShutdownTimeout: shutdownTimeout,
 		Adapter:         adapter,
 	}, logger)
+
+	var admin *api.Server
+	var adminErrC <-chan struct{}
+	if cfg.Admin.Enabled {
+		var verifier *auth.Store
+		if cfg.Admin.CredentialsFile != "" {
+			verifier, err = auth.LoadFile(cfg.Admin.CredentialsFile)
+		} else {
+			verifier, err = auth.New(string(cfg.Admin.TokenHash))
+		}
+		if err != nil {
+			logger.Error("admin credentials invalid")
+			return 1
+		}
+
+		handler, err := api.New(api.Config{
+			Version:        version,
+			Server:         srv,
+			Pool:           pool,
+			Monitor:        monitor,
+			Auth:           verifier,
+			MetricsHandler: registry.Handler(),
+			Metrics:        registry,
+		}, logger)
+		if err != nil {
+			logger.Error("admin API initialization failed", "err", err)
+			return 1
+		}
+
+		if cfg.Admin.AllowInsecureLocalHTTP {
+			admin, err = api.Start(cfg.Admin.Listen, handler, logger)
+		} else {
+			admin, err = api.StartTLS(
+				cfg.Admin.Listen,
+				handler,
+				logger,
+				cfg.Admin.TLSCertFile,
+				cfg.Admin.TLSKeyFile,
+			)
+		}
+		if err != nil {
+			logger.Error("admin API listener failed", "err", err)
+			return 1
+		}
+		adminErrC = admin.Done()
+
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := admin.Shutdown(ctx); err != nil {
+				logger.Warn("admin API shutdown did not complete cleanly", "err", err)
+			}
+		}()
+	}
 
 	logger.Info("loom starting",
 		"version", version,
@@ -186,6 +257,17 @@ func cmdRun(args []string) int {
 			return 1
 		}
 		return 0
+
+	case <-adminErrC:
+		logger.Error("admin API exited unexpectedly", "err", admin.Err())
+		stopListening()
+
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancelDrain()
+		if shutdownErr := srv.Shutdown(drainCtx); shutdownErr != nil {
+			logger.Warn("shutdown did not complete cleanly", "err", shutdownErr)
+		}
+		return 1
 
 	case sig := <-sigC:
 		logger.Info("signal received, shutting down",
@@ -259,5 +341,6 @@ func printUsage() {
 Subcommands:
   run              -config <path>   Start the proxy
   validate-config  -config <path>   Validate config file and exit
+  hash-admin-token                  Read one token from stdin; write bcrypt hash
   version                           Print version and exit`)
 }

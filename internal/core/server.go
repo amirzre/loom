@@ -37,6 +37,9 @@ type ServerConfig struct {
 	// QueryMonitor classifies executions against rolling per-shape baselines.
 	// Nil constructs an independent monitor with default limits.
 	QueryMonitor *QueryMonitor
+
+	// Metrics receives bounded local observations. Nil uses NoopMetrics.
+	Metrics Metrics
 }
 
 func (c ServerConfig) dialTimeout() time.Duration {
@@ -49,8 +52,11 @@ func (c ServerConfig) dialTimeout() time.Duration {
 // Server owns client lifecycles and delegates database behavior to Adapter.
 // With no adapter it forwards raw TCP bytes to BackendAddr.
 type Server struct {
-	cfg ServerConfig
-	log *slog.Logger
+	started time.Time
+	running atomic.Bool
+	active  atomic.Int64
+	cfg     ServerConfig
+	log     *slog.Logger
 
 	// mu guards ln, closers, and forcing.
 	mu      sync.Mutex
@@ -81,14 +87,18 @@ func NewServer(cfg ServerConfig, log *slog.Logger) *Server {
 	if log == nil {
 		panic("core: NewServer called with nil logger")
 	}
+	if cfg.Metrics == nil {
+		cfg.Metrics = NoopMetrics{}
+	}
 	if cfg.QueryMonitor == nil {
-		monitor, err := NewQueryMonitor(QueryMonitorConfig{})
+		monitor, err := NewQueryMonitor(QueryMonitorConfig{Metrics: cfg.Metrics})
 		if err != nil {
 			panic("core: invalid default query monitor: " + err.Error())
 		}
 		cfg.QueryMonitor = monitor
 	}
 	return &Server{
+		started: time.Now(),
 		cfg:     cfg,
 		log:     log,
 		closers: make(map[uint64]func()),
@@ -102,6 +112,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
 	if err != nil {
 		close(s.serving)
+		s.cfg.Metrics.Counter("loom_errors_total").With("listen").Add(1)
 		return fmt.Errorf("server: listen %q: %w", s.cfg.ListenAddr, err)
 	}
 	return s.Serve(ctx, ln)
@@ -109,6 +120,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 // Serve runs the accept loop on an already-bound listener.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	s.running.Store(true)
+	defer s.running.Store(false)
+
 	s.mu.Lock()
 	s.ln = ln
 	s.mu.Unlock()
@@ -140,6 +154,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			if ctx.Err() != nil {
 				return nil
 			}
+			s.cfg.Metrics.Counter("loom_errors_total").With("accept").Add(1)
 			return fmt.Errorf("server: accept: %w", err)
 		}
 
@@ -150,6 +165,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		)
 		log.Info("client connected")
 
+		s.active.Add(1)
+		s.cfg.Metrics.Gauge("loom_client_connections_active").Add(1)
 		s.wg.Add(1)
 		//nolint:gosec // G118: false positive — connection lifetime is managed by Shutdown, not Serve's ctx
 		go s.handleConn(connID, conn, log)
@@ -205,6 +222,26 @@ func (s *Server) forceCloseAll() {
 // handleConn owns one client and its cancellation context. Registering the
 // closer before dialing or acquiring means forced shutdown also reaches waiters.
 func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
+	var resultErr error
+	started := time.Now()
+
+	defer func() {
+		s.active.Add(-1)
+
+		reason := "normal"
+		if resultErr != nil {
+			reason = "error"
+			if errors.Is(resultErr, ErrIdleInTransaction) ||
+				errors.Is(resultErr, context.DeadlineExceeded) ||
+				errors.Is(resultErr, context.Canceled) {
+				reason = "timeout"
+			}
+		}
+
+		s.cfg.Metrics.Gauge("loom_client_connections_active").Add(-1)
+		s.cfg.Metrics.Histogram("loom_client_connection_duration_seconds").Observe(time.Since(started).Seconds())
+		s.cfg.Metrics.Counter("loom_client_connections_total").With(reason).Add(1)
+	}()
 	defer s.wg.Done()
 	defer client.Close()
 
@@ -221,10 +258,12 @@ func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
 
 	defer func() { s.mu.Lock(); delete(s.closers, connID); s.mu.Unlock() }()
 	if s.cfg.Adapter != nil {
-		_ = s.serveProtocol(ctx, client, log, strconv.FormatUint(connID, 10))
+		resultErr = s.serveProtocol(ctx, client, log, strconv.FormatUint(connID, 10))
 	} else {
 		upstream, err := (&net.Dialer{Timeout: s.cfg.dialTimeout()}).DialContext(ctx, "tcp", s.cfg.BackendAddr)
 		if err != nil {
+			resultErr = err
+			s.cfg.Metrics.Counter("loom_errors_total").With("dial").Add(1)
 			log.Warn("backend dial failed", "err", err)
 			return
 		}
@@ -256,6 +295,7 @@ func (s *Server) serveProtocol(
 ) (resultErr error) {
 	session, err := s.cfg.Adapter.Accept(ctx, client)
 	if err != nil {
+		s.cfg.Metrics.Counter("loom_errors_total").With("handshake").Add(1)
 		log.Warn("protocol handshake failed")
 		log.Debug("protocol handshake detail", "error_type", fmt.Sprintf("%T", err))
 		return err
@@ -264,6 +304,7 @@ func (s *Server) serveProtocol(
 	defer func() {
 		if err := session.Close(); err != nil {
 			resultErr = errors.Join(resultErr, err)
+			s.cfg.Metrics.Counter("loom_errors_total").With("cleanup").Add(1)
 			log.Warn("session cleanup failed")
 			log.Debug("session cleanup detail", "error_type", fmt.Sprintf("%T", err))
 		}
@@ -288,6 +329,22 @@ func (s *Server) serveProtocol(
 			"baseline_p95_ms", milliseconds(observation.P95),
 		)
 
+		for _, shape := range shapes {
+			if !shape.Valid {
+				s.cfg.Metrics.Counter("loom_errors_total").With("fingerprint").Add(1)
+			}
+		}
+
+		outcome := "success"
+		if qr.Err != nil {
+			outcome = "error"
+			s.cfg.Metrics.Counter("loom_errors_total").With("query").Add(1)
+		}
+		s.cfg.Metrics.Counter("loom_query_total").With("unknown", outcome).Add(1)
+		s.cfg.Metrics.Histogram("loom_query_backend_duration_seconds").With("unknown").Observe(qr.BackendDuration.Seconds())
+		s.cfg.Metrics.Histogram("loom_query_queue_wait_seconds").With("primary").Observe(qr.QueueDuration.Seconds())
+		s.cfg.Metrics.Histogram("loom_query_client_duration_seconds").With("unknown").Observe(qr.ClientDuration.Seconds())
+
 		switch {
 		case qr.Err != nil:
 			queryLog.Warn("query failed", "backend_id", qr.BackendID)
@@ -305,6 +362,11 @@ func (s *Server) serveProtocol(
 	})
 
 	if err != nil {
+		category := "session"
+		if errors.Is(err, ErrIdleInTransaction) {
+			category = "idle_in_transaction"
+		}
+		s.cfg.Metrics.Counter("loom_errors_total").With(category).Add(1)
 		log.Warn("session ended", "idle_in_transaction", errors.Is(err, ErrIdleInTransaction))
 		log.Debug("session error detail", "error_type", fmt.Sprintf("%T", err))
 	}

@@ -4,6 +4,17 @@
 
 listen: "127.0.0.1:5433"
 
+# Authenticated read-only HTTP API used by the dashboard.
+# TLS is required unless allow_insecure_local_http is set on a loopback address.
+admin:
+  enabled: false
+  listen: "127.0.0.1:8080"
+  tls_cert_file: ""
+  tls_key_file: ""
+  allow_insecure_local_http: false
+  # token_hash: "${LOOM_ADMIN_HASH}"       # bcrypt hash via environment, never inline
+  # credentials_file: "/run/secrets/loom-admin-hash"  # exclusive alternative, mode 0600
+
 backend:
   dsn: "${LOOM_BACKEND_DSN}"
 

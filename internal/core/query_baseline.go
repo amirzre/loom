@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +40,9 @@ type QueryMonitorConfig struct {
 	// CaptureParameters explicitly enables bounded parameter values in history.
 	// False is the default.
 	CaptureParameters bool
+
+	// Metrics receives bounded classification counters. Nil uses NoopMetrics.
+	Metrics Metrics
 }
 
 // Validate rejects invalid explicit settings and excessive memory bounds.
@@ -164,6 +168,9 @@ func NewQueryMonitor(cfg QueryMonitorConfig) (*QueryMonitor, error) {
 	if cfg.MaxKeys == 0 {
 		cfg.MaxKeys = 4096
 	}
+	if cfg.Metrics == nil {
+		cfg.Metrics = NoopMetrics{}
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -171,7 +178,7 @@ func NewQueryMonitor(cfg QueryMonitorConfig) (*QueryMonitor, error) {
 	return &QueryMonitor{
 		cfg:     cfg,
 		keys:    make(map[baselineKey]*list.Element),
-		history: &queryHistory{entries: make([]QueryObservation, cfg.HistorySize)},
+		history: &queryHistory{entries: make([]atomic.Pointer[historyEntry], cfg.HistorySize)},
 	}, nil
 }
 
@@ -210,6 +217,13 @@ func (m *QueryMonitor) Observe(q QueryRecord) QueryObservation {
 		len(o.Fingerprint.Hash) == 64
 	if eligible {
 		m.recordSample(q, &o)
+	}
+
+	if o.Slow {
+		m.cfg.Metrics.Counter("loom_query_slow_total").Add(1)
+	}
+	if o.Anomalous {
+		m.cfg.Metrics.Counter("loom_query_anomalous_total").Add(1)
 	}
 
 	o = m.retainObservation(o, q)
