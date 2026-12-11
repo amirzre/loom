@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amirzre/loom/internal/auth"
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
 	"go.yaml.in/yaml/v3"
@@ -122,16 +123,39 @@ type QueryInsightsConfig struct {
 	MaxKeys int `yaml:"max_keys"`
 }
 
-// AdminConfig controls the optional read-only HTTP API.
-//
-// The API has no authentication by design: it is intended for a locally
-// installed Loom. Bind it to loopback unless the surrounding network is trusted.
+// AdminConfig controls the optional authenticated administration listener.
 type AdminConfig struct {
-	// Enabled starts the admin listener. Defaults to false.
+	// Enabled defaults to false. Enabled listeners always require credentials.
 	Enabled bool `yaml:"enabled"`
 
 	// Listen defaults to 127.0.0.1:8080.
 	Listen string `yaml:"listen"`
+
+	// TLSCertFile names the server certificate chain.
+	TLSCertFile string `yaml:"tls_cert_file"`
+
+	// TLSKeyFile names the private key file.
+	TLSKeyFile string `yaml:"tls_key_file"`
+
+	// AllowInsecureLocalHTTP explicitly allows plaintext only on loopback.
+	AllowInsecureLocalHTTP bool `yaml:"allow_insecure_local_http"`
+
+	// TokenHash is a bcrypt hash supplied through an environment-variable
+	// reference such as ${LOOM_ADMIN_HASH}. Never inline the hash in YAML.
+	TokenHash logging.Secret `yaml:"token_hash"`
+
+	// CredentialsFile names a private file containing a bcrypt hash. It is
+	// mutually exclusive with TokenHash.
+	CredentialsFile string `yaml:"credentials_file"`
+}
+
+// LogValue structurally hides credentials.
+func (a AdminConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Bool("enabled", a.Enabled),
+		slog.String("listen", a.Listen),
+		slog.Any("token_hash", a.TokenHash),
+	)
 }
 
 // Config is Loom's single source of truth for runtime configuration.
@@ -174,6 +198,19 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: read file %q: %w", path, err)
 	}
 
+	var source struct {
+		Admin struct {
+			TokenHash string `yaml:"token_hash"`
+		} `yaml:"admin"`
+	}
+	// Substitute safe scalars for provenance inspection; legacy placeholders may
+	// occur in flow collections where unexpanded ${VAR} is not valid YAML.
+	provenance := reEnvVar.ReplaceAllString(string(raw), "__LOOM_ENV_REFERENCE__")
+	sourceErr := yaml.Unmarshal([]byte(provenance), &source)
+	if sourceErr == nil && source.Admin.TokenHash != "" && source.Admin.TokenHash != "__LOOM_ENV_REFERENCE__" {
+		return nil, fmt.Errorf("config: admin.token_hash must reference an environment variable")
+	}
+
 	expanded, err := expandEnvVars(string(raw))
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
@@ -194,6 +231,10 @@ func Load(path string) (*Config, error) {
 		}}
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("config: parse %q: %w", path, err)
+	}
+
+	if sourceErr != nil && cfg.Admin.TokenHash != "" {
+		return nil, fmt.Errorf("config: cannot verify admin.token_hash environment source")
 	}
 
 	if err := validate(&cfg); err != nil {
@@ -233,8 +274,34 @@ func validate(cfg *Config) error {
 	if cfg.Admin.Enabled {
 		host, port, err := net.SplitHostPort(cfg.Admin.Listen)
 		n, parseErr := strconv.Atoi(port)
-		if err != nil || host == "" || parseErr != nil || n < 0 || n > 65535 {
+		if err != nil || parseErr != nil || n < 0 || n > 65535 {
 			errs = append(errs, `"admin.listen" must be host:port`)
+		}
+
+		if (cfg.Admin.TokenHash != "") == (cfg.Admin.CredentialsFile != "") {
+			errs = append(errs, `"admin" requires exactly one credential source`)
+		}
+		if cfg.Admin.TokenHash != "" {
+			if _, err := auth.New(string(cfg.Admin.TokenHash)); err != nil {
+				errs = append(errs, `"admin.token_hash" must be a valid bcrypt hash with cost 10-12`)
+			}
+		}
+		if cfg.Admin.CredentialsFile != "" {
+			if _, err := auth.LoadFile(cfg.Admin.CredentialsFile); err != nil {
+				errs = append(errs, `"admin.credentials_file" must be a private regular file containing a valid bcrypt hash`)
+			}
+		}
+
+		if cfg.Admin.AllowInsecureLocalHTTP {
+			ip := net.ParseIP(host)
+			if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+				errs = append(errs, `"admin" plaintext HTTP requires a loopback listen address`)
+			}
+			if cfg.Admin.TLSCertFile != "" || cfg.Admin.TLSKeyFile != "" {
+				errs = append(errs, `"admin" plaintext opt-in cannot be combined with TLS files`)
+			}
+		} else if cfg.Admin.TLSCertFile == "" || cfg.Admin.TLSKeyFile == "" {
+			errs = append(errs, `"admin" TLS certificate and key are required`)
 		}
 	}
 

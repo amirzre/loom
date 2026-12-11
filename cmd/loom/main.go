@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/amirzre/loom/internal/api"
+	"github.com/amirzre/loom/internal/auth"
 	"github.com/amirzre/loom/internal/config"
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
@@ -33,6 +34,16 @@ func run(args []string) int {
 	}
 
 	switch args[0] {
+	case "hash-admin-token":
+		if len(args) != 1 {
+			return 1
+		}
+		if err := auth.HashToken(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "loom: token hashing failed; supply one 1-72 byte token on stdin")
+			return 1
+		}
+		return 0
+
 	case "version":
 		fmt.Printf("loom %s\n", version)
 		return 0
@@ -158,20 +169,42 @@ func cmdRun(args []string) int {
 	}, logger)
 
 	var admin *api.Server
-	var adminErrC <-chan error
+	var adminErrC <-chan struct{}
 	if cfg.Admin.Enabled {
+		var verifier *auth.Store
+		if cfg.Admin.CredentialsFile != "" {
+			verifier, err = auth.LoadFile(cfg.Admin.CredentialsFile)
+		} else {
+			verifier, err = auth.New(string(cfg.Admin.TokenHash))
+		}
+		if err != nil {
+			logger.Error("admin credentials invalid")
+			return 1
+		}
+
 		handler, err := api.New(api.Config{
 			Version: version,
 			Server:  srv,
 			Pool:    pool,
 			Monitor: monitor,
+			Auth:    verifier,
 		}, logger)
 		if err != nil {
 			logger.Error("admin API initialization failed", "err", err)
 			return 1
 		}
 
-		admin, err = api.Start(cfg.Admin.Listen, handler, logger)
+		if cfg.Admin.AllowInsecureLocalHTTP {
+			admin, err = api.Start(cfg.Admin.Listen, handler, logger)
+		} else {
+			admin, err = api.StartTLS(
+				cfg.Admin.Listen,
+				handler,
+				logger,
+				cfg.Admin.TLSCertFile,
+				cfg.Admin.TLSKeyFile,
+			)
+		}
 		if err != nil {
 			logger.Error("admin API listener failed", "err", err)
 			return 1
@@ -218,8 +251,8 @@ func cmdRun(args []string) int {
 		}
 		return 0
 
-	case err := <-adminErrC:
-		logger.Error("admin API exited unexpectedly", "err", err)
+	case <-adminErrC:
+		logger.Error("admin API exited unexpectedly", "err", admin.Err())
 		stopListening()
 
 		drainCtx, cancelDrain := context.WithTimeout(context.Background(), shutdownTimeout)
@@ -301,5 +334,6 @@ func printUsage() {
 Subcommands:
   run              -config <path>   Start the proxy
   validate-config  -config <path>   Validate config file and exit
+  hash-admin-token                  Read one token from stdin; write bcrypt hash
   version                           Print version and exit`)
 }

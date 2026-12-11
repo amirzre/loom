@@ -1,11 +1,12 @@
-// Package api exposes Loom's read-only administration HTTP API.
+// Package api exposes Loom's authenticated read-only administration HTTP API.
 //
-// The API has no authentication by design. It is meant for a locally installed
-// Loom; bind it to loopback unless the surrounding network is trusted.
+// Every route except GET /healthz requires a Bearer token. The caller owns the
+// listener lifecycle and decides whether to serve TLS or loopback HTTP.
 package api
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,11 +14,21 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/amirzre/loom/internal/core"
 	"github.com/labstack/echo/v5"
 )
+
+// ErrBusy indicates that bounded authentication capacity is occupied.
+var ErrBusy = errors.New("api: authentication busy")
+
+// Authenticator verifies one bounded credential without exposing failure detail.
+// Implementations must respect cancellation and bound concurrent CPU work.
+type Authenticator interface {
+	Authenticate(context.Context, string) error
+}
 
 // Config injects the observation sources used by the read-only endpoints.
 type Config struct {
@@ -32,6 +43,9 @@ type Config struct {
 
 	// Monitor supplies bounded query-history snapshots; nil returns empty lists.
 	Monitor *core.QueryMonitor
+
+	// Auth verifies Bearer tokens. Nil denies every protected request.
+	Auth Authenticator
 }
 
 // New builds the admin handler. The caller owns the HTTP server lifecycle.
@@ -82,6 +96,21 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 		started := time.Now()
 		w.Header().Set("Cache-Control", "no-store")
 
+		if r.Method != http.MethodGet || r.URL.EscapedPath() != "/healthz" {
+			if err := authenticate(cfg.Auth, r); err != nil {
+				status := http.StatusUnauthorized
+				if errors.Is(err, ErrBusy) {
+					status = http.StatusTooManyRequests
+				}
+
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte("{\"error\":\"unauthorized\"}\n"))
+				return
+			}
+		}
+
 		e.ServeHTTP(w, r)
 
 		log.Debug("admin request completed",
@@ -90,6 +119,23 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 			"duration_ms", milliseconds(time.Since(started)),
 		)
 	}), nil
+}
+
+var errMissingCredentials = errors.New("missing credentials")
+
+// authenticate extracts exactly one valid Bearer credential and verifies it.
+func authenticate(auth Authenticator, r *http.Request) error {
+	headers := r.Header.Values("Authorization")
+	if auth == nil || len(headers) != 1 || len(headers[0]) > 79 {
+		return errMissingCredentials
+	}
+
+	scheme, token, found := strings.Cut(headers[0], " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") || !ValidToken(token) {
+		return errMissingCredentials
+	}
+
+	return auth.Authenticate(r.Context(), token)
 }
 
 // queryHandler serves one bounded history view.
@@ -149,40 +195,73 @@ func handleError(c *echo.Context, err error) {
 
 // Server owns the admin HTTP listener and its shutdown path.
 type Server struct {
-	http *http.Server
-	ln   net.Listener
-	done chan error
+	http     *http.Server
+	ln       net.Listener
+	done     chan struct{}
+	serveErr error
 }
 
-// Start binds addr and serves handler in a background goroutine.
+// Start binds addr and serves plaintext HTTP. Loopback-only unless explicitly
+// configured otherwise by the caller.
 func Start(addr string, handler http.Handler, log *slog.Logger) (*Server, error) {
-	if log == nil {
-		return nil, fmt.Errorf("api: logger is required")
+	return start(addr, handler, log, nil)
+}
+
+// StartTLS validates the certificate/key before binding and serves TLS 1.2 or
+// newer.
+func StartTLS(addr string, handler http.Handler, log *slog.Logger, certFile, keyFile string) (*Server, error) {
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("api: invalid TLS certificate/key")
+	}
+
+	return start(addr, handler, log, &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+	})
+}
+
+func start(addr string, handler http.Handler, log *slog.Logger, tlsConfig *tls.Config) (*Server, error) {
+	if handler == nil || log == nil {
+		return nil, fmt.Errorf("api: handler and logger are required")
 	}
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("api: listen %q: %w", addr, err)
 	}
+	if tlsConfig != nil {
+		ln = tls.NewListener(ln, tlsConfig)
+	}
 
 	s := &Server{
 		http: &http.Server{
 			Handler:           handler,
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       5 * time.Second,
+			WriteTimeout:      35 * time.Second,
+			IdleTimeout:       30 * time.Second,
+			MaxHeaderBytes:    1 << 20,
+			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
 		},
 		ln:   ln,
-		done: make(chan error, 1),
+		done: make(chan struct{}),
 	}
 
 	go func() {
+		defer close(s.done)
+
 		err := s.http.Serve(ln)
-		if errors.Is(err, http.ErrServerClosed) {
-			err = nil
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.serveErr = fmt.Errorf("api: serve: %w", err)
+			log.Error("admin API server failed", "err", err)
 		}
-		s.done <- err
 	}()
 
-	log.Info("admin API listening", "listen_addr", ln.Addr().String())
+	log.Info("admin API listening",
+		"listen_addr", ln.Addr().String(),
+		"tls", tlsConfig != nil,
+	)
 	return s, nil
 }
 
@@ -191,12 +270,22 @@ func (s *Server) Addr() string {
 	return s.ln.Addr().String()
 }
 
-// Done reports the serve result after the listener stops.
-func (s *Server) Done() <-chan error {
+// Done closes when the serve loop stops.
+func (s *Server) Done() <-chan struct{} {
 	return s.done
+}
+
+// Err reports a serve failure, if any. It is safe after Done is closed.
+func (s *Server) Err() error {
+	return s.serveErr
 }
 
 // Shutdown stops accepting requests and waits for active handlers.
 func (s *Server) Shutdown(ctx context.Context) error {
-	return s.http.Shutdown(ctx)
+	err := s.http.Shutdown(ctx)
+	if err != nil {
+		_ = s.http.Close()
+	}
+	<-s.done
+	return errors.Join(err, s.serveErr)
 }
