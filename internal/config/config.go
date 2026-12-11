@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -121,8 +122,22 @@ type QueryInsightsConfig struct {
 	MaxKeys int `yaml:"max_keys"`
 }
 
+// AdminConfig controls the optional read-only HTTP API.
+//
+// The API has no authentication by design: it is intended for a locally
+// installed Loom. Bind it to loopback unless the surrounding network is trusted.
+type AdminConfig struct {
+	// Enabled starts the admin listener. Defaults to false.
+	Enabled bool `yaml:"enabled"`
+
+	// Listen defaults to 127.0.0.1:8080.
+	Listen string `yaml:"listen"`
+}
+
 // Config is Loom's single source of truth for runtime configuration.
 type Config struct {
+	// Admin controls the optional read-only HTTP API.
+	Admin AdminConfig `yaml:"admin"`
 	// Listen is the address Loom binds for client connections,
 	Listen string `yaml:"listen"`
 	// Backend configures the single upstream database server.
@@ -140,6 +155,7 @@ type Config struct {
 // LogValue keeps secret-bearing nested configuration out of reflected log output.
 func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
+		slog.Any("admin", c.Admin),
 		slog.String("listen", c.Listen),
 		slog.Any("backend", c.Backend),
 		slog.Any("queries", c.Queries),
@@ -166,14 +182,16 @@ func Load(path string) (*Config, error) {
 	dec := yaml.NewDecoder(bytes.NewReader([]byte(expanded)))
 	dec.KnownFields(true)
 
-	cfg := Config{Queries: QueryInsightsConfig{
-		HistorySize:       1000,
-		SlowThreshold:     Duration{time.Second},
-		AnomalyMultiplier: 3,
-		MinSamples:        20,
-		Window:            128,
-		MaxKeys:           4096,
-	}}
+	cfg := Config{
+		Admin: AdminConfig{Listen: "127.0.0.1:8080"},
+		Queries: QueryInsightsConfig{
+			HistorySize:       1000,
+			SlowThreshold:     Duration{time.Second},
+			AnomalyMultiplier: 3,
+			MinSamples:        20,
+			Window:            128,
+			MaxKeys:           4096,
+		}}
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("config: parse %q: %w", path, err)
 	}
@@ -211,6 +229,14 @@ func expandEnvVars(s string) (string, error) {
 // optional fields, when specified, hold valid values.
 func validate(cfg *Config) error {
 	var errs []string
+
+	if cfg.Admin.Enabled {
+		host, port, err := net.SplitHostPort(cfg.Admin.Listen)
+		n, parseErr := strconv.Atoi(port)
+		if err != nil || host == "" || parseErr != nil || n < 0 || n > 65535 {
+			errs = append(errs, `"admin.listen" must be host:port`)
+		}
+	}
 
 	monitorCfg := core.QueryMonitorConfig{
 		HistorySize:       cfg.Queries.HistorySize,

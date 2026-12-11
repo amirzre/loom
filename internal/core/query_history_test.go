@@ -156,6 +156,31 @@ func TestQueryHistoryConcurrentBoundedTraffic(t *testing.T) {
 	}
 }
 
+func TestFilteredHistoryClonesOnlyRequestedMatches(t *testing.T) {
+	monitor := monitorForTest(t, QueryMonitorConfig{HistorySize: 1000, CaptureParameters: true})
+
+	record := baselineRecord("SELECT 1", "a", time.Millisecond)
+	record.Parameters = []QueryParameter{{Value: "private"}}
+	for i := 0; i < 1000; i++ {
+		record.BackendDuration = time.Millisecond
+		if i == 10 {
+			record.BackendDuration = 2 * time.Second
+		}
+		record.RowCount = int64(i)
+		monitor.Observe(record)
+	}
+
+	rows := monitor.RecentFiltered(context.Background(), 1, true, false)
+	if len(rows) != 1 || rows[0].RowCount != 10 {
+		t.Fatalf("filter before limit: %+v", rows)
+	}
+
+	rows[0].Parameters[0].Value = "changed"
+	if monitor.RecentFiltered(context.Background(), 1, true, false)[0].Parameters[0].Value != "private" {
+		t.Fatal("snapshot alias")
+	}
+}
+
 func BenchmarkQueryHistoryConcurrent(b *testing.B) {
 	monitor, err := NewQueryMonitor(QueryMonitorConfig{})
 	if err != nil {

@@ -4,6 +4,12 @@
 
 listen: "127.0.0.1:5433"
 
+# Read-only HTTP API used by the dashboard. No authentication; keep it on loopback
+# unless the surrounding network is trusted.
+admin:
+  enabled: false
+  listen: "127.0.0.1:8080"
+
 backend:
   dsn: "${LOOM_BACKEND_DSN}"
 

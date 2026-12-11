@@ -49,8 +49,11 @@ func (c ServerConfig) dialTimeout() time.Duration {
 // Server owns client lifecycles and delegates database behavior to Adapter.
 // With no adapter it forwards raw TCP bytes to BackendAddr.
 type Server struct {
-	cfg ServerConfig
-	log *slog.Logger
+	started time.Time
+	running atomic.Bool
+	active  atomic.Int64
+	cfg     ServerConfig
+	log     *slog.Logger
 
 	// mu guards ln, closers, and forcing.
 	mu      sync.Mutex
@@ -89,6 +92,7 @@ func NewServer(cfg ServerConfig, log *slog.Logger) *Server {
 		cfg.QueryMonitor = monitor
 	}
 	return &Server{
+		started: time.Now(),
 		cfg:     cfg,
 		log:     log,
 		closers: make(map[uint64]func()),
@@ -109,6 +113,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 // Serve runs the accept loop on an already-bound listener.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	s.running.Store(true)
+	defer s.running.Store(false)
+
 	s.mu.Lock()
 	s.ln = ln
 	s.mu.Unlock()
@@ -150,6 +157,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		)
 		log.Info("client connected")
 
+		s.active.Add(1)
 		s.wg.Add(1)
 		//nolint:gosec // G118: false positive — connection lifetime is managed by Shutdown, not Serve's ctx
 		go s.handleConn(connID, conn, log)
@@ -205,6 +213,7 @@ func (s *Server) forceCloseAll() {
 // handleConn owns one client and its cancellation context. Registering the
 // closer before dialing or acquiring means forced shutdown also reaches waiters.
 func (s *Server) handleConn(connID uint64, client net.Conn, log *slog.Logger) {
+	defer s.active.Add(-1)
 	defer s.wg.Done()
 	defer client.Close()
 

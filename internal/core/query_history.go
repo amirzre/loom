@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -72,13 +73,16 @@ func (o QueryObservation) LogValue() slog.Value {
 	)
 }
 
+type historyEntry struct {
+	sequence    uint64
+	observation QueryObservation
+}
+
 type queryHistory struct {
-	// mu protects the fixed entries, write cursor, and occupied count. It is
-	// separate from baseline locking so readers do not block classification.
-	mu      sync.RWMutex
-	entries []QueryObservation
-	next    int
-	count   int
+	// mu serializes writers only. Readers load atomic slots and never acquire it.
+	mu      sync.Mutex
+	entries []atomic.Pointer[historyEntry]
+	newest  atomic.Uint64
 }
 
 func (h *queryHistory) add(observation QueryObservation) {
@@ -87,11 +91,12 @@ func (h *queryHistory) add(observation QueryObservation) {
 	observation.Parameters = slices.Clone(observation.Parameters)
 
 	h.mu.Lock()
-	h.entries[h.next] = observation
-	h.next = (h.next + 1) % len(h.entries)
-	if h.count < len(h.entries) {
-		h.count++
-	}
+	sequence := h.newest.Load() + 1
+	h.entries[(sequence-1)%uint64(len(h.entries))].Store(&historyEntry{
+		sequence:    sequence,
+		observation: observation,
+	})
+	h.newest.Store(sequence)
 	h.mu.Unlock()
 }
 
@@ -100,23 +105,50 @@ func (h *queryHistory) add(observation QueryObservation) {
 // reads return nil. No raw SQL, errors, or trace contexts are retained;
 // parameter values are present only when capture was explicitly enabled.
 func (m *QueryMonitor) Recent(ctx context.Context, limit int) QueryHistory {
+	return m.RecentFiltered(ctx, limit, false, false)
+}
+
+// RecentFiltered scans bounded atomic history slots and clones only matching
+// rows up to limit. Enabled slowOnly/anomalousOnly predicates are combined with
+// AND. Concurrent overwrites may omit entries; quiescent reads are complete.
+func (m *QueryMonitor) RecentFiltered(
+	ctx context.Context,
+	limit int,
+	slowOnly bool,
+	anomalousOnly bool,
+) QueryHistory {
 	if ctx.Err() != nil {
 		return nil
 	}
 
 	h := m.history
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	if limit <= 0 || limit > h.count {
-		limit = h.count
+	newest := h.newest.Load()
+	count := len(h.entries)
+	if newest < uint64(count) {
+		count = int(newest) //nolint:gosec // newest is smaller than the fixed capacity.
+	}
+	if limit <= 0 || limit > count {
+		limit = count
 	}
 
-	result := make(QueryHistory, limit)
-	for i := range result {
-		observation := h.entries[(h.next-1-i+len(h.entries))%len(h.entries)]
+	result := make(QueryHistory, 0, limit)
+	for offset := uint64(0); offset < uint64(count) && len(result) < limit; offset++ {
+		if ctx.Err() != nil {
+			return nil
+		}
+
+		sequence := newest - offset
+		entry := h.entries[(sequence-1)%uint64(len(h.entries))].Load()
+		if entry == nil || entry.sequence != sequence {
+			continue
+		}
+
+		observation := entry.observation
+		if slowOnly && !observation.Slow || anomalousOnly && !observation.Anomalous {
+			continue
+		}
 		observation.Parameters = slices.Clone(observation.Parameters)
-		result[i] = observation
+		result = append(result, observation)
 	}
 	return result
 }

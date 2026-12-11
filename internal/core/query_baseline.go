@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -171,7 +172,7 @@ func NewQueryMonitor(cfg QueryMonitorConfig) (*QueryMonitor, error) {
 	return &QueryMonitor{
 		cfg:     cfg,
 		keys:    make(map[baselineKey]*list.Element),
-		history: &queryHistory{entries: make([]QueryObservation, cfg.HistorySize)},
+		history: &queryHistory{entries: make([]atomic.Pointer[historyEntry], cfg.HistorySize)},
 	}, nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/amirzre/loom/internal/api"
 	"github.com/amirzre/loom/internal/config"
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
@@ -156,6 +157,36 @@ func cmdRun(args []string) int {
 		Adapter:         adapter,
 	}, logger)
 
+	var admin *api.Server
+	var adminErrC <-chan error
+	if cfg.Admin.Enabled {
+		handler, err := api.New(api.Config{
+			Version: version,
+			Server:  srv,
+			Pool:    pool,
+			Monitor: monitor,
+		}, logger)
+		if err != nil {
+			logger.Error("admin API initialization failed", "err", err)
+			return 1
+		}
+
+		admin, err = api.Start(cfg.Admin.Listen, handler, logger)
+		if err != nil {
+			logger.Error("admin API listener failed", "err", err)
+			return 1
+		}
+		adminErrC = admin.Done()
+
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := admin.Shutdown(ctx); err != nil {
+				logger.Warn("admin API shutdown did not complete cleanly", "err", err)
+			}
+		}()
+	}
+
 	logger.Info("loom starting",
 		"version", version,
 		"listen", cfg.Listen,
@@ -186,6 +217,17 @@ func cmdRun(args []string) int {
 			return 1
 		}
 		return 0
+
+	case err := <-adminErrC:
+		logger.Error("admin API exited unexpectedly", "err", err)
+		stopListening()
+
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancelDrain()
+		if shutdownErr := srv.Shutdown(drainCtx); shutdownErr != nil {
+			logger.Warn("shutdown did not complete cleanly", "err", shutdownErr)
+		}
+		return 1
 
 	case sig := <-sigC:
 		logger.Info("signal received, shutting down",

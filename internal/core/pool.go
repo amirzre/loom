@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,6 +45,9 @@ type PoolConfig struct {
 
 // Pool exclusively leases reusable backend connections. It owns no goroutines.
 type Pool struct {
+	// snapshot is published atomically so API reads never take mu.
+	snapshot atomic.Pointer[PoolSnapshot]
+
 	mu           sync.Mutex
 	cfg          PoolConfig
 	entries      []*poolEntry
@@ -77,7 +81,9 @@ func NewPool(dialer BackendDialer, cfg PoolConfig, log *slog.Logger) *Pool {
 		cfg.OperationTimeout = 5 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Pool{cfg: cfg, dialer: dialer, log: log, changed: make(chan struct{}), ctx: ctx, cancel: cancel}
+	p := &Pool{cfg: cfg, dialer: dialer, log: log, changed: make(chan struct{}), ctx: ctx, cancel: cancel}
+	p.publishSnapshot()
+	return p
 }
 
 // Acquire obtains exclusive ownership until Release. Waiting is bounded in both
@@ -130,6 +136,7 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 			entry := p.idle[len(p.idle)-1]
 			p.idle = p.idle[:len(p.idle)-1]
 			entry.state = stateChecking
+			p.publishSnapshot()
 			p.mu.Unlock()
 
 			checkCtx, checkCancel := context.WithTimeout(acquireCtx, cfg.OperationTimeout)
@@ -148,6 +155,7 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 				continue
 			}
 			entry.state = stateInUse
+			p.publishSnapshot()
 			p.mu.Unlock()
 
 			return entry.backend, timing, nil
@@ -155,6 +163,7 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 
 		if len(p.entries)+p.reservations+p.closing < p.cfg.MaxSize {
 			p.reservations++
+			p.publishSnapshot()
 			p.mu.Unlock()
 
 			dialCtx, dialCancel := context.WithTimeout(acquireCtx, cfg.OperationTimeout)
@@ -186,6 +195,7 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 				return nil, timing, fmt.Errorf("pool: dial: %w", err)
 			}
 			p.entries = append(p.entries, &poolEntry{backend: b, state: stateInUse})
+			p.publishSnapshot()
 			p.mu.Unlock()
 
 			return b, timing, nil
@@ -200,6 +210,7 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 
 		changed := p.changed
 		p.waiters++
+		p.publishSnapshot()
 		p.mu.Unlock()
 
 		waitStarted := time.Now()
@@ -211,6 +222,7 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 
 		p.mu.Lock()
 		p.waiters--
+		p.publishSnapshot()
 		p.mu.Unlock()
 	}
 }
@@ -348,7 +360,37 @@ func (p *Pool) Len() (idle, total int) {
 }
 
 // notify broadcasts capacity/state changes. Caller holds mu.
-func (p *Pool) notify() { close(p.changed); p.changed = make(chan struct{}) }
+func (p *Pool) notify() {
+	p.publishSnapshot()
+	close(p.changed)
+	p.changed = make(chan struct{})
+}
+
+// publishSnapshot stores one consistent observation. The caller holds mu.
+func (p *Pool) publishSnapshot() {
+	checking, inUse := 0, 0
+	for _, entry := range p.entries {
+		switch entry.state {
+		case stateChecking:
+			checking++
+		case stateInUse:
+			inUse++
+		}
+	}
+
+	p.snapshot.Store(&PoolSnapshot{
+		Name:         "primary",
+		MaxSize:      p.cfg.MaxSize,
+		Established:  len(p.entries),
+		Idle:         len(p.idle),
+		InUse:        inUse,
+		Checking:     checking,
+		Closing:      p.closing,
+		Reservations: p.reservations,
+		Waiters:      p.waiters,
+		Closed:       p.closed,
+	})
+}
 func (p *Pool) removeEntry(e *poolEntry) {
 	e.state = stateClosing
 	for i, candidate := range p.entries {
