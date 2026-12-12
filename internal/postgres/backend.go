@@ -105,9 +105,11 @@ func (b *BackendConn) Reset(ctx context.Context) error {
 	return nil
 }
 
-// Ping verifies a round trip and requires an idle transaction status.
+// Ping verifies a real query round trip and requires an idle transaction
+// status. An empty query is not enough: it can succeed while actual statements
+// fail or stall.
 func (b *BackendConn) Ping(ctx context.Context) error {
-	if err := b.Exec(ctx, ";"); err != nil {
+	if err := b.Exec(ctx, "SELECT 1"); err != nil {
 		return err
 	}
 	if b.txStatus != 'I' {

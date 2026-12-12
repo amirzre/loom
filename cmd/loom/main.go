@@ -214,6 +214,45 @@ func cmdRun(args []string) int {
 
 	adapter := postgres.NewAdapter(adapterCfg, logger)
 
+	// The health owner starts before listeners and is joined before pool teardown.
+	healthRouter := router
+	if pool != nil {
+		if healthRouter == nil {
+			healthRouter, err = core.NewRouter(core.RouterConfig{
+				Targets: []core.Target{{Name: "primary", Role: core.Primary, Pool: pool}},
+			})
+			if err != nil {
+				logger.Error("health router initialization failed", "err", err)
+				return 1
+			}
+		}
+
+		manager, healthErr := core.NewHealthManager(
+			healthRouter,
+			core.HealthConfig{
+				Interval:          cfg.Health.Interval.Duration,
+				Timeout:           cfg.Health.Timeout.Duration,
+				RecoverySuccesses: cfg.Health.RecoverySuccesses,
+			},
+			logger,
+		)
+		if healthErr != nil {
+			logger.Error("health manager initialization failed", "err", healthErr)
+			return 1
+		}
+		if healthErr = manager.Start(context.Background()); healthErr != nil {
+			logger.Error("health manager startup failed", "err", healthErr)
+			return 1
+		}
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := manager.Close(ctx); err != nil {
+				logger.Warn("health manager shutdown timed out")
+			}
+		}()
+	}
+
 	monitor, err := core.NewQueryMonitor(core.QueryMonitorConfig{
 		Metrics:           registry,
 		HistorySize:       cfg.Queries.HistorySize,
@@ -257,7 +296,7 @@ func cmdRun(args []string) int {
 			Version:        version,
 			Server:         srv,
 			Pool:           pool,
-			Router:         router,
+			Router:         healthRouter,
 			Monitor:        monitor,
 			Auth:           verifier,
 			MetricsHandler: registry.Handler(),

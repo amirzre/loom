@@ -65,6 +65,9 @@ func TestPoolsReportRolesAndAvailability(t *testing.T) {
 	if rows[1].Name != "read1" || rows[1].Role != "replica" || rows[1].Available {
 		t.Fatalf("replica row: %+v", rows[1])
 	}
+	if !strings.Contains(recorder.Body.String(), `"recovery_successes":0`) {
+		t.Fatalf("health snapshot missing from pools: %s", recorder.Body.String())
+	}
 
 	status := serve(t, handler, http.MethodGet, "/api/v1/status", "test-token")
 	if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"pooling_enabled":true`) {

@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/amirzre/loom/internal/config"
 )
@@ -91,6 +92,37 @@ listen: "127.0.0.1:15432"` + body
 		}
 		if _, err := config.Load(writeTemp(t, withPool)); err == nil {
 			t.Errorf("%s: invalid configuration accepted", name)
+		}
+	}
+}
+
+func TestHealthConfigValidation(t *testing.T) {
+	t.Setenv("PRIMARY_DSN", "postgres://loom:loom@127.0.0.1:5432/loomdev")
+
+	base := `
+listen: "127.0.0.1:15432"
+backend: {dsn: "${PRIMARY_DSN}"}
+`
+
+	cfg, err := config.Load(writeTemp(t, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Health.Interval.Duration != time.Second ||
+		cfg.Health.Timeout.Duration != 500*time.Millisecond ||
+		cfg.Health.RecoverySuccesses != 2 {
+		t.Fatalf("unexpected health defaults: %+v", cfg.Health)
+	}
+
+	for _, value := range []string{
+		"{interval: 0s}",
+		"{interval: 2ms}",
+		"{timeout: 2s}",
+		"{recovery_successes: 0}",
+		"{recovery_successes: 11}",
+	} {
+		if _, err := config.Load(writeTemp(t, base+"health: "+value+"\n")); err == nil {
+			t.Errorf("invalid health limits accepted: %s", value)
 		}
 	}
 }

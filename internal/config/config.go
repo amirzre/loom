@@ -165,6 +165,8 @@ type Config struct {
 	Backends []TargetConfig `yaml:"backends"`
 	// Routing sets read consistency and replica availability policy.
 	Routing RoutingConfig `yaml:"routing"`
+	// Health controls periodic probes for pooled backends.
+	Health HealthConfig `yaml:"health"`
 	// Admin controls the optional read-only HTTP API.
 	Admin AdminConfig `yaml:"admin"`
 	// Listen is the address Loom binds for client connections,
@@ -230,6 +232,11 @@ func Load(path string) (*Config, error) {
 			NoHealthyReplicas: "primary",
 			ReadAfterWrite:    "primary_until_disconnect",
 		},
+		Health: HealthConfig{
+			Interval:          Duration{time.Second},
+			Timeout:           Duration{500 * time.Millisecond},
+			RecoverySuccesses: 2,
+		},
 		Admin: AdminConfig{Listen: "127.0.0.1:8080"},
 		Queries: QueryInsightsConfig{
 			HistorySize:       1000,
@@ -281,6 +288,9 @@ func expandEnvVars(s string) (string, error) {
 func validate(cfg *Config) error {
 	var errs []string
 
+	if err := validateHealth(cfg.Health); err != nil {
+		errs = append(errs, err.Error())
+	}
 	if err := validateRouting(cfg); err != nil {
 		errs = append(errs, err.Error())
 	}

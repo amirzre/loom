@@ -95,8 +95,8 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 	e.GET("/api/v1/pools", func(c *echo.Context) error {
 		type poolDTO struct {
 			core.PoolSnapshot
-			Role      core.Role `json:"role"`
-			Available bool      `json:"available"`
+			Role core.Role `json:"role"`
+			core.HealthSnapshot
 		}
 
 		rows := []poolDTO{}
@@ -104,16 +104,16 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 		if cfg.Router != nil {
 			for _, target := range cfg.Router.Targets() {
 				rows = append(rows, poolDTO{
-					PoolSnapshot: target.Pool.Snapshot(),
-					Role:         target.Role,
-					Available:    cfg.Router.Available(target.Name),
+					PoolSnapshot:   target.Pool.Snapshot(),
+					Role:           target.Role,
+					HealthSnapshot: cfg.Router.Health(target.Name),
 				})
 			}
 		} else if cfg.Pool != nil {
 			rows = append(rows, poolDTO{
-				PoolSnapshot: cfg.Pool.Snapshot(),
-				Role:         core.Primary,
-				Available:    true,
+				PoolSnapshot:   cfg.Pool.Snapshot(),
+				Role:           core.Primary,
+				HealthSnapshot: core.HealthSnapshot{Available: true},
 			})
 		}
 

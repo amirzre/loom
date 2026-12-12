@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
@@ -131,4 +132,32 @@ func (c Config) PrimaryBackend() BackendConfig {
 		}
 	}
 	return c.Backend
+}
+
+// HealthConfig bounds the real-query health probes run against each pooled
+// backend.
+type HealthConfig struct {
+	// Interval between probes. Defaults to 1s; valid range is 10ms through 1m.
+	Interval Duration `yaml:"interval"`
+
+	// Timeout bounds one probe. Defaults to 500ms; valid range is 1ms through
+	// Interval.
+	Timeout Duration `yaml:"timeout"`
+
+	// RecoverySuccesses is the number of consecutive successes needed before a
+	// target becomes eligible again. Defaults to 2; valid range is 1 through 10.
+	RecoverySuccesses int `yaml:"recovery_successes"`
+}
+
+// validateHealth checks the periodic probe limits.
+func validateHealth(c HealthConfig) error {
+	if c.Interval.Duration < 10*time.Millisecond ||
+		c.Interval.Duration > time.Minute ||
+		c.Timeout.Duration < time.Millisecond ||
+		c.Timeout.Duration > c.Interval.Duration ||
+		c.RecoverySuccesses < 1 ||
+		c.RecoverySuccesses > 10 {
+		return fmt.Errorf(`"health": interval must be 10ms..1m, timeout 1ms..interval, recovery_successes 1..10`)
+	}
+	return nil
 }

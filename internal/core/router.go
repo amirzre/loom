@@ -68,10 +68,10 @@ type RouterConfig struct {
 	RejectUnavailable bool
 }
 
-// routeTarget pairs an immutable target with its published availability.
+// routeTarget pairs an immutable target with its published health snapshot.
 type routeTarget struct {
 	Target
-	available atomic.Bool
+	health atomic.Pointer[HealthSnapshot]
 }
 
 // Router selects target pools for independent requests. It owns no goroutines
@@ -118,7 +118,7 @@ func NewRouter(cfg RouterConfig) (*Router, error) {
 		pools[target.Pool] = true
 
 		entry := &routeTarget{Target: target}
-		entry.available.Store(true)
+		entry.health.Store(&HealthSnapshot{Available: true})
 		r.targets = append(r.targets, entry)
 
 		if target.Role == Primary {
@@ -145,12 +145,14 @@ func (r *Router) Targets() []Target {
 	return result
 }
 
-// SetAvailable publishes eligibility for a configured target. Unknown names
-// are ignored.
+// SetAvailable publishes eligibility for a configured target while preserving
+// any recorded probe timestamps. Unknown names are ignored.
 func (r *Router) SetAvailable(name string, available bool) {
 	for _, target := range r.targets {
 		if target.Name == name {
-			target.available.Store(available)
+			state := *target.health.Load()
+			state.Available = available
+			target.health.Store(&state)
 			return
 		}
 	}
@@ -161,10 +163,21 @@ func (r *Router) SetAvailable(name string, available bool) {
 func (r *Router) Available(name string) bool {
 	for _, target := range r.targets {
 		if target.Name == name {
-			return target.available.Load()
+			return target.health.Load().Available
 		}
 	}
 	return false
+}
+
+// Health returns a copy of the last published probe snapshot. Unknown names
+// return the zero snapshot.
+func (r *Router) Health(name string) HealthSnapshot {
+	for _, target := range r.targets {
+		if target.Name == name {
+			return *target.health.Load()
+		}
+	}
+	return HealthSnapshot{}
 }
 
 // Select picks a target for class. Reads round-robin over available replicas;
@@ -186,7 +199,7 @@ func (r *Router) Select(ctx context.Context, class QueryClass) (Target, error) {
 			continue
 		}
 		replicas++
-		if target.available.Load() {
+		if target.health.Load().Available {
 			available[count] = target.Target
 			count++
 		}

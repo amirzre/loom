@@ -37,6 +37,13 @@ routing:
   # "eventual" sends its later reads back to replicas.
   read_after_write: "primary_until_disconnect"
 
+# Periodic real-query probes (SELECT 1) over existing pool capacity. Busy
+# probes are skipped and do not count as failures.
+health:
+  interval: "1s"          # 10ms..1m
+  timeout: "500ms"         # 1ms..interval
+  recovery_successes: 2    # 1..10 consecutive successes before re-entry
+
 log:
   level: "info"    # debug | info | warn | error
   format: "text"   # json | text

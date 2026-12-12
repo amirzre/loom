@@ -16,6 +16,10 @@ var ErrExhausted = errors.New("pool: all connections exhausted")
 // ErrPoolClosed means the pool no longer accepts acquisitions.
 var ErrPoolClosed = errors.New("pool: pool is closed")
 
+// ErrProbeBusy means application leases or waiting callers currently need all
+// pool capacity. Skipping a probe is not evidence of backend failure.
+var ErrProbeBusy = errors.New("pool: probe capacity busy")
+
 type connState uint8
 
 const (
@@ -53,6 +57,9 @@ type PoolConfig struct {
 type Pool struct {
 	// snapshot is published atomically so API reads never take mu.
 	snapshot atomic.Pointer[PoolSnapshot]
+	// healthManaged suppresses legacy gauge updates once an owned manager
+	// publishes health snapshots for this pool.
+	healthManaged atomic.Bool
 
 	metrics       Metrics
 	stateGauges   [4]Gauge
@@ -121,7 +128,7 @@ func NewPool(dialer BackendDialer, cfg PoolConfig, log *slog.Logger) *Pool {
 	p.acquireMetric = p.metrics.Histogram("loom_pool_acquire_duration_seconds").With(cfg.Name)
 	p.healthMetric = p.metrics.Histogram("loom_backend_health_check_duration_seconds").With(cfg.Name)
 	p.healthGauge = p.metrics.Gauge("loom_backend_healthy").With(cfg.Name)
-	p.healthGauge.Set(0)
+	p.observeHealth(false)
 
 	p.publishSnapshot()
 	return p
@@ -147,6 +154,10 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 	var queued time.Duration
 	started := time.Now()
 
+	p.mu.Lock()
+	cfg := p.cfg
+	p.mu.Unlock()
+
 	defer func() { timing.QueueDuration = queued }()
 	defer func() {
 		p.waitMetric.Observe(queued.Seconds())
@@ -160,15 +171,11 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 			}
 			p.metrics.Counter("loom_errors_total").With("pool").Add(1)
 			if errors.Is(err, ErrExhausted) {
-				p.metrics.Counter("loom_pool_exhausted_total").With("primary").Add(1)
+				p.metrics.Counter("loom_pool_exhausted_total").With(cfg.Name).Add(1)
 			}
 		}
-		p.metrics.Counter("loom_pool_acquire_total").With("primary", outcome).Add(1)
+		p.metrics.Counter("loom_pool_acquire_total").With(cfg.Name, outcome).Add(1)
 	}()
-
-	p.mu.Lock()
-	cfg := p.cfg
-	p.mu.Unlock()
 
 	acquireCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(p.ctx, cancel)
@@ -203,10 +210,10 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 			err := entry.backend.Ping(checkCtx)
 			p.healthMetric.Observe(time.Since(checkStarted).Seconds())
 			if err != nil {
-				p.healthGauge.Set(0)
+				p.observeHealth(false)
 				p.metrics.Counter("loom_errors_total").With("health").Add(1)
 			} else {
-				p.healthGauge.Set(1)
+				p.observeHealth(true)
 			}
 			checkCancel()
 
@@ -236,10 +243,10 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 			dialCtx, dialCancel := context.WithTimeout(acquireCtx, cfg.OperationTimeout)
 			b, err := p.dialer.Dial(dialCtx)
 			if err != nil {
-				p.healthGauge.Set(0)
+				p.observeHealth(false)
 				p.metrics.Counter("loom_errors_total").With("dial").Add(1)
 			} else {
-				p.healthGauge.Set(1)
+				p.observeHealth(true)
 			}
 			dialCancel()
 
@@ -311,6 +318,113 @@ func (p *Pool) AcquisitionBudget() time.Duration {
 		return p.cfg.MaxWait
 	}
 	return p.cfg.OperationTimeout
+}
+
+// Probe exclusively checks one idle or newly dialed connection without queuing
+// or exceeding pool capacity. It respects caller cancellation and pool closure.
+// A failed connection is discarded; a successful probe returns it idle.
+func (p *Pool) Probe(ctx context.Context) (resultErr error) {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("pool: probe: %w", err)
+	}
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return ErrPoolClosed
+	}
+	cfg := p.cfg
+
+	// Never compete with application waiters for capacity.
+	if p.waiters > 0 {
+		p.mu.Unlock()
+		return ErrProbeBusy
+	}
+
+	var entry *poolEntry
+
+	switch {
+	case len(p.idle) > 0:
+		entry = p.idle[len(p.idle)-1]
+		p.idle = p.idle[:len(p.idle)-1]
+		entry.state = stateChecking
+	case len(p.entries)+p.reservations+p.closing < cfg.MaxSize:
+		p.reservations++
+	default:
+		p.mu.Unlock()
+		return ErrProbeBusy
+	}
+	p.publishSnapshot()
+	p.mu.Unlock()
+
+	probeCtx, cancel := context.WithTimeout(ctx, cfg.OperationTimeout)
+	stop := context.AfterFunc(p.ctx, cancel)
+	defer func() { stop(); cancel() }()
+
+	started := time.Now()
+	defer func() { p.healthMetric.Observe(time.Since(started).Seconds()) }()
+
+	if entry == nil {
+		b, err := p.dialer.Dial(probeCtx)
+
+		p.mu.Lock()
+		p.reservations--
+		if err != nil || p.closed || probeCtx.Err() != nil {
+			if b != nil {
+				p.closing++
+			}
+			p.notify()
+			p.mu.Unlock()
+
+			if b != nil {
+				_ = p.closeEntry(&poolEntry{backend: b, state: stateClosing})
+			}
+			if err != nil {
+				return fmt.Errorf("pool: probe dial: %w", err)
+			}
+			if probeCtx.Err() != nil {
+				return fmt.Errorf("pool: probe dial: %w", probeCtx.Err())
+			}
+			return ErrPoolClosed
+		}
+
+		entry = &poolEntry{backend: b, state: stateChecking}
+		p.entries = append(p.entries, entry)
+		p.publishSnapshot()
+		p.mu.Unlock()
+	}
+
+	err := entry.backend.Ping(probeCtx)
+	if err == nil {
+		// A cancellation that landed just as the probe returned still means the
+		// connection's state is unproven.
+		err = probeCtx.Err()
+	}
+
+	p.mu.Lock()
+	entry.state = stateInUse
+	p.publishSnapshot()
+	p.mu.Unlock()
+
+	p.Release(entry.backend, err)
+	if err != nil {
+		return fmt.Errorf("pool: probe query: %w", err)
+	}
+	return nil
+}
+
+// observeHealth updates the legacy gauge until an owned manager publishes
+// complete health snapshots for this pool.
+func (p *Pool) observeHealth(healthy bool) {
+	if p.healthManaged.Load() {
+		return
+	}
+
+	value := 0.0
+	if healthy {
+		value = 1
+	}
+	p.healthGauge.Set(value)
 }
 
 func (p *Pool) acquireError(ctx context.Context, err error) error {

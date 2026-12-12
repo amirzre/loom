@@ -95,11 +95,11 @@ func TestBackendConnPing(t *testing.T) {
 			t.Logf("expected *pgproto3.Query, got %T", msg)
 			return
 		}
-		if q.String != ";" {
-			t.Logf("expected ping query \";\", got %q", q.String)
+		if q.String != "SELECT 1" {
+			t.Logf("expected real ping query, got %q", q.String)
 		}
 		for _, m := range []pgproto3.BackendMessage{
-			&pgproto3.EmptyQueryResponse{},
+			&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")},
 			&pgproto3.ReadyForQuery{TxStatus: 'I'},
 		} {
 			sim.Send(m)
@@ -112,6 +112,40 @@ func TestBackendConnPing(t *testing.T) {
 
 	if err := bc.Ping(ctx); err != nil {
 		t.Errorf("Ping() unexpected error: %v", err)
+	}
+}
+
+// TestPingExecutesRealQueryAndBoundsStalledPeer proves a probe is a real query
+// and that a backend which accepts TCP but never answers is bounded.
+func TestPingExecutesRealQueryAndBoundsStalledPeer(t *testing.T) {
+	bc, sim := newTestBackendConn(t)
+
+	queries := make(chan string, 1)
+	go func() {
+		msg, err := sim.Receive()
+		if err != nil {
+			queries <- "receive error"
+			return
+		}
+		q, ok := msg.(*pgproto3.Query)
+		if !ok {
+			queries <- "not query"
+			return
+		}
+		queries <- q.String
+		// Deliberately never answer.
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+	err := bc.Ping(ctx)
+	if query := <-queries; query != "SELECT 1" {
+		t.Fatalf("probe did not execute real SQL: %q", query)
+	}
+	if err == nil || time.Since(started) > time.Second {
+		t.Fatalf("stalled peer not bounded: %v", err)
 	}
 }
 

@@ -582,7 +582,7 @@ func TestBackendConnExecCancellationAndReset(t *testing.T) {
 		}
 		_ = backend.Close()
 		w.workers.Wait()
-		if strings.Join(w.commands, "|") != "BEGIN|ROLLBACK|DISCARD ALL|;" {
+		if strings.Join(w.commands, "|") != "BEGIN|ROLLBACK|DISCARD ALL|SELECT 1" {
 			t.Fatal(w.commands)
 		}
 	})
