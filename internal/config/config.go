@@ -160,6 +160,13 @@ func (a AdminConfig) LogValue() slog.Value {
 
 // Config is Loom's single source of truth for runtime configuration.
 type Config struct {
+	// Backends is the optional named target list. It is exclusive with
+	// Backend and requires pooling.
+	Backends []TargetConfig `yaml:"backends"`
+	// Routing sets read consistency and replica availability policy.
+	Routing RoutingConfig `yaml:"routing"`
+	// Health controls periodic probes for pooled backends.
+	Health HealthConfig `yaml:"health"`
 	// Admin controls the optional read-only HTTP API.
 	Admin AdminConfig `yaml:"admin"`
 	// Listen is the address Loom binds for client connections,
@@ -179,6 +186,7 @@ type Config struct {
 // LogValue keeps secret-bearing nested configuration out of reflected log output.
 func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
+		slog.Any("backends", c.Backends),
 		slog.Any("admin", c.Admin),
 		slog.String("listen", c.Listen),
 		slog.Any("backend", c.Backend),
@@ -220,6 +228,15 @@ func Load(path string) (*Config, error) {
 	dec.KnownFields(true)
 
 	cfg := Config{
+		Routing: RoutingConfig{
+			NoHealthyReplicas: "primary",
+			ReadAfterWrite:    "primary_until_disconnect",
+		},
+		Health: HealthConfig{
+			Interval:          Duration{time.Second},
+			Timeout:           Duration{500 * time.Millisecond},
+			RecoverySuccesses: 2,
+		},
 		Admin: AdminConfig{Listen: "127.0.0.1:8080"},
 		Queries: QueryInsightsConfig{
 			HistorySize:       1000,
@@ -271,6 +288,13 @@ func expandEnvVars(s string) (string, error) {
 func validate(cfg *Config) error {
 	var errs []string
 
+	if err := validateHealth(cfg.Health); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if err := validateRouting(cfg); err != nil {
+		errs = append(errs, err.Error())
+	}
+
 	if cfg.Admin.Enabled {
 		host, port, err := net.SplitHostPort(cfg.Admin.Listen)
 		n, parseErr := strconv.Atoi(port)
@@ -320,7 +344,7 @@ func validate(cfg *Config) error {
 	if strings.TrimSpace(cfg.Listen) == "" {
 		errs = append(errs, `"listen" is required`)
 	}
-	if strings.TrimSpace(string(cfg.Backend.DSN)) == "" {
+	if len(cfg.Backends) == 0 && strings.TrimSpace(string(cfg.Backend.DSN)) == "" {
 		errs = append(errs, `"backend.dsn" is required`)
 	}
 
@@ -366,7 +390,7 @@ func validate(cfg *Config) error {
 			)
 		}
 
-		u, err := url.Parse(string(cfg.Backend.DSN))
+		u, err := url.Parse(string(cfg.PrimaryBackend().DSN))
 		if err != nil ||
 			u.Scheme != "postgres" && u.Scheme != "postgresql" ||
 			u.Hostname() == "" ||

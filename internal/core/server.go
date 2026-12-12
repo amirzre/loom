@@ -340,10 +340,16 @@ func (s *Server) serveProtocol(
 			outcome = "error"
 			s.cfg.Metrics.Counter("loom_errors_total").With("query").Add(1)
 		}
-		s.cfg.Metrics.Counter("loom_query_total").With("unknown", outcome).Add(1)
-		s.cfg.Metrics.Histogram("loom_query_backend_duration_seconds").With("unknown").Observe(qr.BackendDuration.Seconds())
-		s.cfg.Metrics.Histogram("loom_query_queue_wait_seconds").With("primary").Observe(qr.QueueDuration.Seconds())
-		s.cfg.Metrics.Histogram("loom_query_client_duration_seconds").With("unknown").Observe(qr.ClientDuration.Seconds())
+		queryType := qr.Class.String()
+		poolName := qr.Pool
+		if poolName == "" {
+			poolName = "primary"
+		}
+
+		s.cfg.Metrics.Counter("loom_query_total").With(queryType, outcome).Add(1)
+		s.cfg.Metrics.Histogram("loom_query_backend_duration_seconds").With(queryType).Observe(qr.BackendDuration.Seconds())
+		s.cfg.Metrics.Histogram("loom_query_queue_wait_seconds").With(poolName).Observe(qr.QueueDuration.Seconds())
+		s.cfg.Metrics.Histogram("loom_query_client_duration_seconds").With(queryType).Observe(qr.ClientDuration.Seconds())
 
 		switch {
 		case qr.Err != nil:

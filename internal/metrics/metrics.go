@@ -2,9 +2,11 @@
 package metrics
 
 import (
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 
 	"github.com/amirzre/loom/internal/core"
 	"github.com/prometheus/client_golang/prometheus"
@@ -31,8 +33,30 @@ type Registry struct {
 	log        *slog.Logger
 }
 
-// New constructs a private registry. A nil logger is a programmer error.
+// New constructs a private registry whose only pool target is "primary".
+// A nil logger is a programmer error.
 func New(log *slog.Logger) *Registry {
+	return newRegistry(log, []string{"primary"})
+}
+
+// NewWithTargets constructs a private registry with a validated fixed target
+// vocabulary of 1-16 names. No client-supplied target label is admitted.
+func NewWithTargets(log *slog.Logger, names []string) (*Registry, error) {
+	if len(names) < 1 || len(names) > 16 {
+		return nil, fmt.Errorf("metrics: require 1-16 target names")
+	}
+
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if !core.ValidTargetName(name) || seen[name] {
+			return nil, fmt.Errorf("metrics: invalid or duplicate target name")
+		}
+		seen[name] = true
+	}
+	return newRegistry(log, slices.Clone(names)), nil
+}
+
+func newRegistry(log *slog.Logger, names []string) *Registry {
 	if log == nil {
 		panic("metrics: nil logger")
 	}
@@ -82,16 +106,22 @@ func New(log *slog.Logger) *Registry {
 			values: [][]string{{"normal", "error", "timeout"}},
 		},
 		{
+			name:   "loom_router_decisions_total",
+			help:   "Routing decisions by configured target.",
+			labels: []string{"target"},
+			values: [][]string{names},
+		},
+		{
 			name:   "loom_pool_acquire_total",
 			help:   "Pool acquisitions by result.",
 			labels: []string{"pool", "result"},
-			values: [][]string{{"primary"}, {"success", "timeout", "error"}},
+			values: [][]string{names, {"success", "timeout", "error"}},
 		},
 		{
 			name:   "loom_pool_exhausted_total",
 			help:   "Acquisitions rejected by capacity, waiter count or wait deadline.",
 			labels: []string{"pool"},
-			values: [][]string{{"primary"}},
+			values: [][]string{names},
 		},
 		{
 			name: "loom_query_slow_total",
@@ -114,7 +144,7 @@ func New(log *slog.Logger) *Registry {
 			values: [][]string{{
 				"listen", "accept", "dial", "health", "pool", "query",
 				"handshake", "session", "cleanup", "idle_in_transaction",
-				"fingerprint",
+				"fingerprint", "routing",
 			}},
 		},
 	} {
@@ -142,19 +172,19 @@ func New(log *slog.Logger) *Registry {
 			name:   "loom_pool_wait_duration_seconds",
 			help:   "Time queued for pool capacity, excluding dial and health checks.",
 			labels: []string{"pool"},
-			values: [][]string{{"primary"}},
+			values: [][]string{names},
 		},
 		{
 			name:   "loom_pool_acquire_duration_seconds",
 			help:   "Full pool acquisition latency, including I/O.",
 			labels: []string{"pool"},
-			values: [][]string{{"primary"}},
+			values: [][]string{names},
 		},
 		{
 			name:   "loom_backend_health_check_duration_seconds",
 			help:   "Backend health check round trip.",
 			labels: []string{"backend"},
-			values: [][]string{{"primary"}},
+			values: [][]string{names},
 		},
 		{
 			name:   "loom_query_backend_duration_seconds",
@@ -172,7 +202,7 @@ func New(log *slog.Logger) *Registry {
 			name:   "loom_query_queue_wait_seconds",
 			help:   "Time queued for query backend capacity.",
 			labels: []string{"pool"},
-			values: [][]string{{"primary"}},
+			values: [][]string{names},
 		},
 	} {
 		vec := prometheus.NewHistogramVec(
@@ -192,13 +222,13 @@ func New(log *slog.Logger) *Registry {
 			name:   "loom_pool_connections",
 			help:   "Established pool connections by state.",
 			labels: []string{"pool", "state"},
-			values: [][]string{{"primary"}, {"idle", "in_use", "checking", "closing"}},
+			values: [][]string{names, {"idle", "in_use", "checking", "closing"}},
 		},
 		{
 			name:   "loom_backend_healthy",
 			help:   "Outcome of the latest backend dial or health check; zero before first success.",
 			labels: []string{"backend"},
-			values: [][]string{{"primary"}},
+			values: [][]string{names},
 		},
 	} {
 		vec := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: d.name, Help: d.help}, d.labels)

@@ -60,12 +60,45 @@ type session struct {
 
 	pending        []operation
 	extendedFailed bool
+
+	// Routing state; populated only when cfg.Router is non-nil.
+	clientEncoding   string
+	routingActive    bool
+	target           core.Target
+	dispatchClass    core.QueryClass
+	sticky           bool
+	requiredPrepared map[string]parseDef
+	installed        map[string]bool
 }
 
 // RunLoop handles one complete request/response cycle per iteration.
 func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) error {
+	callback := onQuery
+	onQuery = func(q core.QueryRecord) {
+		if s.cfg.Router != nil {
+			q.Class = Classify(q.SQL)
+			q.Pool = s.target.Name
+
+			// A policy rejection executes nowhere. Attribute its admission to
+			// the primary without claiming a backend execution.
+			if q.Pool == "" {
+				q.Pool = s.cfg.Router.PrimaryTarget().Name
+			}
+			if q.Backend != "" {
+				q.Backend = s.target.Name
+			}
+		}
+		if callback != nil {
+			callback(q)
+		}
+	}
+
 	stop := interruptIO(ctx, s.clientConn)
 	defer stop()
+
+	// The startup acquisition happens before any request is classified; only
+	// request-time acquisitions may set stickiness or emit route decisions.
+	s.routingActive = true
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -88,11 +121,12 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 		msg, err := s.clientBackend.Receive()
 		readCost := s.clientReader.duration - readBefore
 		decodedAt := time.Now()
+		requestStarted := decodedAt.Add(-readCost)
 		_ = s.clientConn.SetReadDeadline(time.Time{})
 
 		if err != nil {
 			// A partial frame still carries request-transfer time worth observing.
-			if s.clientReader.active && onQuery != nil {
+			if s.clientReader.active {
 				onQuery(core.QueryRecord{
 					ClientDuration: readCost,
 					Duration:       readCost,
@@ -131,28 +165,50 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 			return nil
 		}
 
+		var dispatch []pgproto3.FrontendMessage
+		dispatchSync := false
+
+		if s.cfg.Router != nil {
+			if query, ok := msg.(*pgproto3.Query); ok {
+				s.dispatchClass = Classify(query.String)
+				s.requiredPrepared = nil
+			} else {
+				before := s.clientReader.duration
+				var collectErr error
+				dispatch, dispatchSync, s.dispatchClass, collectErr = s.collectDispatch(msg)
+				readCost += s.clientReader.duration - before
+				if collectErr != nil {
+					s.reportExtendedFailure(collectErr, 0, readCost, decodedAt, onQuery)
+					return collectErr
+				}
+			}
+		}
+
 		b, acquisition, err := s.acquireWithTiming(ctx)
 		if err != nil {
+			code, message := "53300", "backend connection unavailable"
+			if errors.Is(err, core.ErrNoReplica) {
+				code, message = "08006", "no healthy replica available"
+			}
+
 			s.clientBackend.Send(&pgproto3.ErrorResponse{
 				Severity: "FATAL",
-				Code:     "53300",
-				Message:  "backend connection unavailable",
+				Code:     code,
+				Message:  message,
 			})
 
 			writeBefore := s.clientWriteTime
 			_ = s.flushClient()
 
-			if onQuery != nil {
-				sql := s.messageSQL(msg)
-				onQuery(core.QueryRecord{
-					SQL:            sql,
-					Fingerprints:   core.FingerprintSQL(sql),
-					QueueDuration:  acquisition.QueueDuration,
-					ClientDuration: readCost + s.clientWriteTime - writeBefore,
-					Duration:       time.Since(decodedAt) + readCost,
-					Err:            err,
-				})
-			}
+			sql := s.messageSQL(msg)
+			onQuery(core.QueryRecord{
+				SQL:            sql,
+				Fingerprints:   core.FingerprintSQL(sql),
+				QueueDuration:  acquisition.QueueDuration,
+				ClientDuration: readCost + s.clientWriteTime - writeBefore,
+				Duration:       time.Since(decodedAt) + readCost,
+				Err:            err,
+			})
 			return err
 		}
 
@@ -181,9 +237,7 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 				qr.Err = fmt.Errorf("postgres: query flush: %w", err)
 				qr.BackendDuration = time.Since(started)
 				qr.Duration = time.Since(decodedAt) + readCost
-				if onQuery != nil {
-					onQuery(qr)
-				}
+				onQuery(qr)
 				return qr.Err
 			}
 
@@ -194,13 +248,22 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 		}
 
 		if s.admissionStarted.IsZero() {
-			s.admissionStarted = decodedAt.Add(-readCost)
+			s.admissionStarted = requestStarted
 		}
 		s.admissionQueue += acquisition.QueueDuration
 		s.admissionClient += readCost
 
 		readBefore = s.clientReader.duration
-		sync, err := s.sendExtended(msg)
+		var sync bool
+
+		if s.cfg.Router != nil {
+			sync = dispatchSync
+			for _, buffered := range dispatch {
+				b.Frontend().Send(buffered)
+			}
+		} else {
+			sync, err = s.sendExtended(msg)
+		}
 		s.admissionClient += s.clientReader.duration - readBefore
 		if err != nil {
 			s.reportExtendedFailure(err, s.admissionQueue, s.admissionClient, decodedAt, onQuery)
@@ -245,9 +308,7 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 		}
 
 		for _, qr := range records {
-			if onQuery != nil {
-				onQuery(qr)
-			}
+			onQuery(qr)
 		}
 		if err != nil {
 			return err
@@ -267,18 +328,104 @@ func (s *session) acquire(ctx context.Context) (*BackendConn, error) {
 	return backend, err
 }
 
-func (s *session) acquireWithTiming(ctx context.Context) (*BackendConn, core.AcquisitionTiming, error) {
+func (s *session) acquireWithTiming(
+	ctx context.Context,
+) (*BackendConn, core.AcquisitionTiming, error) {
 	var timing core.AcquisitionTiming
 
+	// A live lease owns its pool until the transaction or protocol cycle ends,
+	// so it always wins over a new routing decision.
 	if s.current != nil {
+		if s.cfg.Router != nil && !s.extendedFailed {
+			setupCtx, cancel := context.WithTimeout(ctx, s.cfg.DialTimeout)
+			defer cancel()
+
+			if err := s.installMissing(setupCtx); err != nil {
+				s.dirty = true
+				return nil, timing, err
+			}
+		}
+
+		s.recordRoute("pinned", nil)
 		return s.current, timing, nil
 	}
+
 	if s.direct != nil {
 		s.current = s.direct
 		return s.direct, timing, nil
 	}
 
-	b, timing, err := s.lease.AcquireWithTiming(ctx)
+	pool := s.cfg.Pool
+	selected := core.Target{}
+	reason := "selected"
+
+	if s.cfg.Router != nil {
+		class := s.dispatchClass
+		if s.sticky {
+			class = core.Unknown
+			reason = "sticky"
+		}
+
+		var err error
+		selected, err = s.cfg.Router.Select(ctx, class)
+		if err != nil {
+			s.target = core.Target{}
+			s.recordRoute("unavailable", err)
+			return nil, timing, err
+		}
+
+		pool = selected.Pool
+		if class == core.Read && selected.Role == core.Primary && reason != "sticky" {
+			for _, target := range s.cfg.Router.Targets() {
+				if target.Role == core.Replica {
+					reason = "fallback"
+					break
+				}
+			}
+		}
+
+		s.target = selected
+		s.recordRoute(reason, nil)
+
+		// Any potential write keeps this client on the primary until it
+		// disconnects, unless eventual reads were explicitly requested.
+		if s.routingActive && s.dispatchClass != core.Read && !s.cfg.EventualReads {
+			s.sticky = true
+		}
+	}
+
+	// Routed attempts share one admission deadline. Dialing and checks still
+	// get their own operation timeout inside the pool.
+	acquireCtx, cancel := context.WithCancel(ctx)
+	if s.cfg.Router != nil {
+		cancel()
+		acquireCtx, cancel = context.WithTimeout(ctx, pool.AcquisitionBudget())
+	}
+	defer cancel()
+
+	b, timing, err := s.lease.AcquireFrom(acquireCtx, pool)
+
+	// A replica that fails admission falls back to the primary only when the
+	// caller is still waiting and the policy permits it.
+	if err != nil &&
+		s.cfg.Router != nil &&
+		selected.Role == core.Replica &&
+		!s.cfg.Router.RejectsUnavailable() &&
+		acquireCtx.Err() == nil {
+
+		reason = "fallback"
+		selected = s.cfg.Router.PrimaryTarget()
+		s.target = selected
+		s.recordRoute(reason, nil)
+
+		var next core.AcquisitionTiming
+		b, next, err = s.lease.AcquireFrom(acquireCtx, selected.Pool)
+		timing.QueueDuration += next.QueueDuration
+	}
+
+	if s.cfg.Router != nil && err != nil {
+		s.recordRoute("admission_failed", err)
+	}
 	if err != nil {
 		return nil, timing, err
 	}
@@ -289,22 +436,51 @@ func (s *session) acquireWithTiming(ctx context.Context) (*BackendConn, core.Acq
 	}
 
 	s.current = pg
-	if len(s.prepared) > 0 {
-		stop := interruptIO(ctx, pg.Conn())
-		err = s.replayPrepared()
+	s.installed = make(map[string]bool)
+
+	if s.cfg.Router != nil &&
+		s.clientEncoding != "" &&
+		pg.ParameterStatuses()["client_encoding"] != s.clientEncoding {
+		s.dirty = true
+		return nil, timing, fmt.Errorf("postgres: routed backend client encoding differs from startup")
+	}
+
+	setupCtx, setupCancel := context.WithTimeout(ctx, s.cfg.DialTimeout)
+	defer setupCancel()
+
+	if s.cfg.Router != nil && s.target.Role == core.Replica {
+		if err := pg.Exec(setupCtx, "SET default_transaction_read_only = on"); err != nil {
+			s.dirty = true
+			return nil, timing, fmt.Errorf("postgres: replica read-only setup: %w", err)
+		}
+	}
+
+	definitions := s.prepared
+	if s.cfg.Router != nil {
+		definitions = s.requiredPrepared
+	}
+
+	if len(definitions) > 0 {
+		stop := interruptIO(setupCtx, pg.Conn())
+		err = s.replayPrepared(definitions)
 		stop()
+
 		if err != nil {
 			s.dirty = true
 			return nil, timing, err
 		}
 	}
+
+	for name := range definitions {
+		s.installed[name] = true
+	}
 	return pg, timing, nil
 }
 
-func (s *session) replayPrepared() (result error) {
+func (s *session) replayPrepared(definitions map[string]parseDef) (result error) {
 	fe := s.current.Frontend()
 
-	for name, def := range s.prepared {
+	for name, def := range definitions {
 		fe.Send(&pgproto3.Parse{Name: name, Query: def.sql, ParameterOIDs: def.oids})
 	}
 
@@ -328,6 +504,78 @@ func (s *session) replayPrepared() (result error) {
 			return nil
 		}
 	}
+}
+
+// installMissing prepares statements the current chunk needs that this physical
+// lease has not seen yet. Parse plus Flush is deliberate: a hidden Sync would
+// complete a transaction boundary the client has not asked to complete.
+func (s *session) installMissing(ctx context.Context) (result error) {
+	missing := make(map[string]parseDef)
+
+	for name, def := range s.requiredPrepared {
+		if !s.installed[name] {
+			missing[name] = def
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+
+	stop := interruptIO(ctx, s.current.Conn())
+	defer stop()
+
+	fe := s.current.Frontend()
+	for name, def := range missing {
+		fe.Send(&pgproto3.Parse{Name: name, Query: def.sql, ParameterOIDs: def.oids})
+	}
+	fe.Send(&pgproto3.Flush{})
+
+	join := s.flushAsync()
+	defer func() { result = join(result) }()
+
+	count := 0
+	for count < len(missing) {
+		msg, err := fe.Receive()
+		if err != nil {
+			return fmt.Errorf("postgres: pinned prepare receive: %w", err)
+		}
+		switch m := msg.(type) {
+		case *pgproto3.ParseComplete:
+			count++
+		case *pgproto3.ErrorResponse:
+			return fmt.Errorf("postgres: pinned prepare: %w", pgconn.ErrorResponseToPgError(m))
+		}
+	}
+
+	if s.installed == nil {
+		s.installed = make(map[string]bool)
+	}
+	for name := range missing {
+		s.installed[name] = true
+	}
+	return nil
+}
+
+// recordRoute publishes one routing decision. Policy rejections are errors;
+// every other decision is a normal counter increment.
+func (s *session) recordRoute(reason string, err error) {
+	if s.cfg.Router == nil || !s.routingActive {
+		return
+	}
+
+	target := s.target.Name
+	if target == "" {
+		target = "unavailable"
+	}
+
+	if err != nil {
+		s.cfg.Metrics.Counter("loom_errors_total").With("routing").Add(1)
+		s.log.Warn("routing admission failed", "target", target)
+		return
+	}
+
+	s.cfg.Metrics.Counter("loom_router_decisions_total").With(target).Add(1)
+	s.log.Debug("route selected", "target", target, "reason", reason)
 }
 
 // flushAsync lets backend responses drain while a large pipeline is being
@@ -366,6 +614,7 @@ func (s *session) finish(ctx context.Context, state core.TransactionState) error
 
 		if state == core.TransactionIdle {
 			s.current = nil
+			s.installed = nil
 			clear(s.portals)
 			clear(s.parameters)
 			s.portalBytes = 0

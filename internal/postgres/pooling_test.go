@@ -105,6 +105,12 @@ func (w *wirePool) serve(conn net.Conn) {
 			be.Send(&pgproto3.ReadyForQuery{TxStatus: state})
 
 		case *pgproto3.Parse:
+			// A stalled parse lets tests exercise replay timeouts.
+			if m.Query == "STALL_PARSE" {
+				var one [1]byte
+				_, _ = conn.Read(one[:])
+				return
+			}
 			if failed {
 				continue
 			}
@@ -576,7 +582,7 @@ func TestBackendConnExecCancellationAndReset(t *testing.T) {
 		}
 		_ = backend.Close()
 		w.workers.Wait()
-		if strings.Join(w.commands, "|") != "BEGIN|ROLLBACK|DISCARD ALL|;" {
+		if strings.Join(w.commands, "|") != "BEGIN|ROLLBACK|DISCARD ALL|SELECT 1" {
 			t.Fatal(w.commands)
 		}
 	})

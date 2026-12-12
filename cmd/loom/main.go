@@ -87,9 +87,22 @@ func cmdRun(args []string) int {
 		Level:  cfg.Log.Level,
 		Format: logging.Format(cfg.Log.Format),
 	})
-	registry := metrics.New(logger)
 
-	backendAddr, err := cfg.Backend.Addr()
+	names := []string{"primary"}
+	if len(cfg.Backends) > 0 {
+		names = nil
+		for _, target := range cfg.Backends {
+			names = append(names, target.Name)
+		}
+	}
+	registry, registryErr := metrics.NewWithTargets(logger, names)
+	if registryErr != nil {
+		logger.Error("metrics target configuration invalid")
+		return 1
+	}
+
+	primaryBackend := cfg.PrimaryBackend()
+	backendAddr, err := primaryBackend.Addr()
 	if err != nil {
 		logger.Error("invalid backend address", "err", err)
 		return 1
@@ -106,40 +119,93 @@ func cmdRun(args []string) int {
 	}
 
 	adapterCfg := postgres.AdapterConfig{
+		Metrics:           registry,
 		CaptureParameters: cfg.Queries.CaptureParameters,
 		BackendAddr:       backendAddr,
 		DialTimeout:       dialTimeout,
 	}
 
 	var pool *core.Pool
+	var router *core.Router
+	var ownedPools []*core.Pool
 
-	if cfg.Pool.Enabled {
-		dialer := postgres.NewDialer(string(cfg.Backend.DSN), backendAddr, 0)
-		pool = core.NewPool(dialer, core.PoolConfig{
-			MaxSize:          cfg.Pool.MaxSize,
-			MaxWait:          cfg.Pool.MaxWait.Duration,
-			MaxWaiters:       cfg.Pool.MaxWaiters,
-			OperationTimeout: dialTimeout,
-			Metrics:          registry,
-		}, logger)
-
-		defer func() {
-			if err := pool.Close(); err != nil {
+	defer func() {
+		for _, owned := range ownedPools {
+			if err := owned.Close(); err != nil {
 				logger.Warn("pool close failed")
 			}
-		}()
+		}
+	}()
 
-		identity, parseErr := url.Parse(string(cfg.Backend.DSN))
+	if cfg.Pool.Enabled {
+		configured := cfg.Backends
+		if len(configured) == 0 {
+			configured = []config.TargetConfig{{
+				Name: "primary",
+				Role: "primary",
+				DSN:  primaryBackend.DSN,
+			}}
+		}
+
+		targets := make([]core.Target, 0, len(configured))
+		for _, target := range configured {
+			address, addressErr := (&config.BackendConfig{DSN: target.DSN}).Addr()
+			if addressErr != nil {
+				logger.Error("invalid target address", "target", target.Name)
+				return 1
+			}
+
+			targetPool := core.NewPool(
+				postgres.NewDialer(string(target.DSN), address, 0),
+				core.PoolConfig{
+					Name:             target.Name,
+					MaxSize:          cfg.Pool.MaxSize,
+					MaxWait:          cfg.Pool.MaxWait.Duration,
+					MaxWaiters:       cfg.Pool.MaxWaiters,
+					OperationTimeout: dialTimeout,
+					Metrics:          registry,
+				},
+				logger,
+			)
+
+			ownedPools = append(ownedPools, targetPool)
+			targets = append(targets, core.Target{
+				Name: target.Name,
+				Role: core.Role(target.Role),
+				Pool: targetPool,
+			})
+
+			if target.Role == "primary" {
+				pool = targetPool
+			}
+		}
+
+		if len(cfg.Backends) > 0 {
+			router, err = core.NewRouter(core.RouterConfig{
+				Targets:           targets,
+				RejectUnavailable: cfg.Routing.NoHealthyReplicas == "reject",
+			})
+			if err != nil {
+				logger.Error("router initialization failed", "err", err)
+				return 1
+			}
+		}
+
+		identity, parseErr := url.Parse(string(primaryBackend.DSN))
 		if parseErr != nil {
 			logger.Error("invalid backend DSN")
 			return 1
 		}
 
 		adapterCfg.Pool = pool
+		adapterCfg.Router = router
+		adapterCfg.EventualReads = cfg.Routing.ReadAfterWrite == "eventual"
 		adapterCfg.AllowUnauthenticatedClients = cfg.Pool.AllowUnauthenticatedClients
 		adapterCfg.User = identity.User.Username()
 		adapterCfg.Database = identity.Path[1:]
-		adapterCfg.Session = core.SessionConfig{IdleInTransactionTimeout: cfg.Pool.IdleInTransactionTimeout.Duration}
+		adapterCfg.Session = core.SessionConfig{
+			IdleInTransactionTimeout: cfg.Pool.IdleInTransactionTimeout.Duration,
+		}
 		logger.Warn("pooled client authentication explicitly disabled",
 			"user", adapterCfg.User,
 			"database", adapterCfg.Database,
@@ -147,6 +213,45 @@ func cmdRun(args []string) int {
 	}
 
 	adapter := postgres.NewAdapter(adapterCfg, logger)
+
+	// The health owner starts before listeners and is joined before pool teardown.
+	healthRouter := router
+	if pool != nil {
+		if healthRouter == nil {
+			healthRouter, err = core.NewRouter(core.RouterConfig{
+				Targets: []core.Target{{Name: "primary", Role: core.Primary, Pool: pool}},
+			})
+			if err != nil {
+				logger.Error("health router initialization failed", "err", err)
+				return 1
+			}
+		}
+
+		manager, healthErr := core.NewHealthManager(
+			healthRouter,
+			core.HealthConfig{
+				Interval:          cfg.Health.Interval.Duration,
+				Timeout:           cfg.Health.Timeout.Duration,
+				RecoverySuccesses: cfg.Health.RecoverySuccesses,
+			},
+			logger,
+		)
+		if healthErr != nil {
+			logger.Error("health manager initialization failed", "err", healthErr)
+			return 1
+		}
+		if healthErr = manager.Start(context.Background()); healthErr != nil {
+			logger.Error("health manager startup failed", "err", healthErr)
+			return 1
+		}
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := manager.Close(ctx); err != nil {
+				logger.Warn("health manager shutdown timed out")
+			}
+		}()
+	}
 
 	monitor, err := core.NewQueryMonitor(core.QueryMonitorConfig{
 		Metrics:           registry,
@@ -191,6 +296,7 @@ func cmdRun(args []string) int {
 			Version:        version,
 			Server:         srv,
 			Pool:           pool,
+			Router:         healthRouter,
 			Monitor:        monitor,
 			Auth:           verifier,
 			MetricsHandler: registry.Handler(),
