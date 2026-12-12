@@ -17,6 +17,17 @@ const defaultMaxMessageSize = 256 * 1024 * 1024
 
 // AdapterConfig configures direct authenticated relay or explicit transaction pooling.
 type AdapterConfig struct {
+	// Router enables named multi-pool routing. Nil preserves the single-pool
+	// behavior. Router requires Pool to be set.
+	Router *core.Router
+
+	// EventualReads opts out of keeping a client on the primary after a
+	// potential write. False keeps later reads on the primary until disconnect.
+	EventualReads bool
+
+	// Metrics records bounded routing observations. Nil uses NoopMetrics.
+	Metrics core.Metrics
+
 	// CaptureParameters explicitly enables bounded Bind parameter snapshots.
 	// False is the default.
 	CaptureParameters bool
@@ -57,6 +68,12 @@ func NewAdapter(cfg AdapterConfig, log *slog.Logger) *Adapter {
 	}
 	if cfg.Pool != nil && (!cfg.AllowUnauthenticatedClients || cfg.User == "" || cfg.Database == "") {
 		panic("postgres: pooling requires explicit client auth opt-out and fixed identity")
+	}
+	if cfg.Router != nil && cfg.Pool == nil {
+		panic("postgres: routing requires pooling")
+	}
+	if cfg.Metrics == nil {
+		cfg.Metrics = core.NoopMetrics{}
 	}
 	if cfg.MaxMessageSize == 0 {
 		cfg.MaxMessageSize = defaultMaxMessageSize
@@ -133,6 +150,7 @@ func (a *Adapter) Accept(ctx context.Context, client net.Conn) (core.AdapterSess
 			_ = s.Close()
 			return nil, fmt.Errorf("postgres: client encoding differs from pool")
 		}
+		s.clientEncoding = b.ParameterStatuses()["client_encoding"]
 
 		cb.Send(&pgproto3.AuthenticationOk{})
 

@@ -32,6 +32,9 @@ type poolEntry struct {
 
 // PoolConfig bounds backend connections, waiting callers, and blocking I/O.
 type PoolConfig struct {
+	// Name identifies the configured pool in metrics and snapshots. Empty
+	// defaults to "primary"; it must be a valid target name.
+	Name string
 	// MaxSize limits all established and dialing connections; zero defaults to 10.
 	MaxSize int
 	// MaxWait limits an acquisition including checks and dialing. Zero rejects
@@ -84,6 +87,12 @@ func NewPool(dialer BackendDialer, cfg PoolConfig, log *slog.Logger) *Pool {
 	if cfg.MaxSize == 0 {
 		cfg.MaxSize = 10
 	}
+	if cfg.Name == "" {
+		cfg.Name = "primary"
+	}
+	if !ValidTargetName(cfg.Name) {
+		panic("core: invalid pool name")
+	}
 	if cfg.MaxWaiters == 0 {
 		cfg.MaxWaiters = 128
 	}
@@ -106,12 +115,12 @@ func NewPool(dialer BackendDialer, cfg PoolConfig, log *slog.Logger) *Pool {
 	}
 
 	for i, state := range []string{"idle", "in_use", "checking", "closing"} {
-		p.stateGauges[i] = p.metrics.Gauge("loom_pool_connections").With("primary", state)
+		p.stateGauges[i] = p.metrics.Gauge("loom_pool_connections").With(cfg.Name, state)
 	}
-	p.waitMetric = p.metrics.Histogram("loom_pool_wait_duration_seconds").With("primary")
-	p.acquireMetric = p.metrics.Histogram("loom_pool_acquire_duration_seconds").With("primary")
-	p.healthMetric = p.metrics.Histogram("loom_backend_health_check_duration_seconds").With("primary")
-	p.healthGauge = p.metrics.Gauge("loom_backend_healthy").With("primary")
+	p.waitMetric = p.metrics.Histogram("loom_pool_wait_duration_seconds").With(cfg.Name)
+	p.acquireMetric = p.metrics.Histogram("loom_pool_acquire_duration_seconds").With(cfg.Name)
+	p.healthMetric = p.metrics.Histogram("loom_backend_health_check_duration_seconds").With(cfg.Name)
+	p.healthGauge = p.metrics.Gauge("loom_backend_healthy").With(cfg.Name)
 	p.healthGauge.Set(0)
 
 	p.publishSnapshot()
@@ -291,6 +300,19 @@ func (p *Pool) AcquireWithTiming(ctx context.Context) (backend Backend, timing A
 	}
 }
 
+// AcquisitionBudget returns the deadline a routed attempt may spend on one
+// pool. Without an explicit MaxWait, an available connection still needs its
+// operation timeout for dialing and checks.
+func (p *Pool) AcquisitionBudget() time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.cfg.MaxWait > 0 {
+		return p.cfg.MaxWait
+	}
+	return p.cfg.OperationTimeout
+}
+
 func (p *Pool) acquireError(ctx context.Context, err error) error {
 	p.mu.Lock()
 	closed := p.closed
@@ -443,7 +465,7 @@ func (p *Pool) publishSnapshot() {
 	}
 
 	p.snapshot.Store(&PoolSnapshot{
-		Name:         "primary",
+		Name:         p.cfg.Name,
 		MaxSize:      p.cfg.MaxSize,
 		Established:  len(p.entries),
 		Idle:         len(p.idle),

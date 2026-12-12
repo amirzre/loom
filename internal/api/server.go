@@ -41,6 +41,9 @@ type Config struct {
 	// Pool supplies lock-free capacity snapshots; nil represents direct mode.
 	Pool *core.Pool
 
+	// Router exposes every configured target; nil uses the legacy Pool.
+	Router *core.Router
+
 	// Monitor supplies bounded query-history snapshots; nil returns empty lists.
 	Monitor *core.QueryMonitor
 
@@ -85,15 +88,35 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 		}{
 			Version:        cfg.Version,
 			ServerSnapshot: state,
-			PoolingEnabled: cfg.Pool != nil,
+			PoolingEnabled: cfg.Pool != nil || cfg.Router != nil,
 		})
 	})
 
 	e.GET("/api/v1/pools", func(c *echo.Context) error {
-		rows := []core.PoolSnapshot{}
-		if cfg.Pool != nil {
-			rows = append(rows, cfg.Pool.Snapshot())
+		type poolDTO struct {
+			core.PoolSnapshot
+			Role      core.Role `json:"role"`
+			Available bool      `json:"available"`
 		}
+
+		rows := []poolDTO{}
+
+		if cfg.Router != nil {
+			for _, target := range cfg.Router.Targets() {
+				rows = append(rows, poolDTO{
+					PoolSnapshot: target.Pool.Snapshot(),
+					Role:         target.Role,
+					Available:    cfg.Router.Available(target.Name),
+				})
+			}
+		} else if cfg.Pool != nil {
+			rows = append(rows, poolDTO{
+				PoolSnapshot: cfg.Pool.Snapshot(),
+				Role:         core.Primary,
+				Available:    true,
+			})
+		}
+
 		return c.JSON(http.StatusOK, rows)
 	})
 

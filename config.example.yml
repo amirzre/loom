@@ -18,6 +18,25 @@ admin:
 backend:
   dsn: "${LOOM_BACKEND_DSN}"
 
+# Optional multi-target routing. Requires pool.enabled and replaces the single
+# backend.dsn above. Each target needs a unique lowercase name, a role, and a
+# postgres URL with the same user/database family. Exactly one primary.
+# backends:
+#   - name: main
+#     role: primary
+#     dsn: "${LOOM_PRIMARY_DSN}"
+#   - name: read1
+#     role: replica
+#     dsn: "${LOOM_REPLICA_DSN}"
+
+# Only meaningful when backends is configured.
+routing:
+  # On unavailable replicas: "primary" falls back, "reject" refuses the read.
+  no_healthy_replicas: "primary"
+  # After a write: "primary_until_disconnect" keeps this client on primary,
+  # "eventual" sends its later reads back to replicas.
+  read_after_write: "primary_until_disconnect"
+
 log:
   level: "info"    # debug | info | warn | error
   format: "text"   # json | text

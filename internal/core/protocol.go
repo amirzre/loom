@@ -26,6 +26,14 @@ type AdapterSession interface {
 
 // QueryRecord is engine-neutral observability data for an execution or failed attempt.
 type QueryRecord struct {
+	// Class is the adapter's conservative execution classification. It is
+	// Unknown unless the adapter classified the statement.
+	Class QueryClass
+
+	// Pool is the configured target that served the execution, or the policy
+	// target for a rejected attempt. Empty means the single legacy backend.
+	Pool string
+
 	// SessionID identifies the owning client lifecycle.
 	SessionID string
 
@@ -75,6 +83,8 @@ func (q QueryRecord) LogValue() slog.Value {
 
 	return slog.GroupValue(
 		slog.Any("fingerprints", shapes),
+		slog.String("pool", q.Pool),
+		slog.String("class", q.Class.String()),
 		slog.Duration("duration", q.Duration),
 		slog.Duration("queue_duration", q.QueueDuration),
 		slog.Duration("backend_duration", q.BackendDuration),

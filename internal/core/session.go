@@ -36,7 +36,10 @@ type SessionConfig struct {
 // Session manages transaction-scoped leases. The adapter is its sole owner;
 // callers must serialize methods. No goroutines are created by Session.
 type Session struct {
-	pool          *Pool
+	pool *Pool
+	// leasePool owns the current backend; it can differ from pool when a
+	// router selects a replica for independent reads.
+	leasePool     *Pool
 	cfg           SessionConfig
 	log           *slog.Logger
 	backend       Backend
@@ -68,9 +71,16 @@ func (s *Session) Acquire(ctx context.Context) (Backend, error) {
 	return backend, err
 }
 
-// AcquireWithTiming reports capacity queueing when taking a lease. An existing
-// transaction lease returns zero queue time; failures retain measured wait.
+// AcquireWithTiming reports capacity queueing when taking a lease from the
+// session's default pool.
 func (s *Session) AcquireWithTiming(ctx context.Context) (Backend, AcquisitionTiming, error) {
+	return s.AcquireFrom(ctx, s.pool)
+}
+
+// AcquireFrom takes a new lease from pool and remembers it for release. An
+// existing lease always wins, including incomplete cycles and failed
+// transactions, so a routed session cannot migrate mid-transaction.
+func (s *Session) AcquireFrom(ctx context.Context, pool *Pool) (Backend, AcquisitionTiming, error) {
 	var timing AcquisitionTiming
 
 	if err := ctx.Err(); err != nil {
@@ -85,13 +95,17 @@ func (s *Session) AcquireWithTiming(ctx context.Context) (Backend, AcquisitionTi
 	if s.backend != nil {
 		return s.backend, timing, nil
 	}
+	if pool == nil {
+		return nil, timing, fmt.Errorf("session: missing target pool")
+	}
 
-	b, timing, err := s.pool.AcquireWithTiming(ctx)
+	b, timing, err := pool.AcquireWithTiming(ctx)
 	if err != nil {
 		return nil, timing, fmt.Errorf("session: acquire: %w", err)
 	}
 
 	s.backend = b
+	s.leasePool = pool
 	s.log.Debug("session acquired backend", "backend_addr", b.Addr())
 	return b, timing, nil
 }
@@ -155,7 +169,13 @@ func (s *Session) release(ctx context.Context, damage error) error {
 		damage = b.Reset(ctx)
 	}
 
-	s.pool.Release(b, damage)
+	owner := s.leasePool
+	if owner == nil {
+		owner = s.pool
+	}
+	s.leasePool = nil
+
+	owner.Release(b, damage)
 	if damage != nil {
 		s.log.Warn("discarded session backend")
 		return fmt.Errorf("session: release: %w", damage)

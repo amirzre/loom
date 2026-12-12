@@ -1,0 +1,96 @@
+package config_test
+
+import (
+	"testing"
+
+	"github.com/amirzre/loom/internal/config"
+)
+
+func TestMultiBackendValidation(t *testing.T) {
+	t.Setenv("PRIMARY_DSN", "postgres://loom:loom@127.0.0.1:5432/loomdev")
+	t.Setenv("REPLICA_DSN", "postgres://reader:reader@127.0.0.1:5433/loomdev")
+
+	const head = `
+listen: "127.0.0.1:15432"
+pool:
+  enabled: true
+  allow_unauthenticated_clients: true
+`
+
+	const validTargets = `
+backends:
+  - {name: main, role: primary, dsn: "${PRIMARY_DSN}"}
+  - {name: read1, role: replica, dsn: "${REPLICA_DSN}"}
+`
+
+	cfg, err := config.Load(writeTemp(t, head+validTargets))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(cfg.Backends) != 2 {
+		t.Fatalf("got %d backends", len(cfg.Backends))
+	}
+	if cfg.Routing.NoHealthyReplicas != "primary" ||
+		cfg.Routing.ReadAfterWrite != "primary_until_disconnect" {
+		t.Fatalf("unexpected routing defaults: %+v", cfg.Routing)
+	}
+
+	// The legacy single backend stays empty; the primary target supplies it.
+	primary := cfg.PrimaryBackend()
+	//nolint:gosec // test fixture, not a real credential
+	if string(primary.DSN) != "postgres://loom:loom@127.0.0.1:5432/loomdev" {
+		t.Fatalf("primary target not selected: %q", primary.DSN)
+	}
+
+	appended := map[string]string{
+		"legacy backend alongside targets": "backend: {dsn: '${PRIMARY_DSN}'}\n",
+		"unknown fallback policy":          "routing: {no_healthy_replicas: mystery}\n",
+		"unknown consistency policy":       "routing: {read_after_write: mystery}\n",
+	}
+	for name, extra := range appended {
+		if _, err := config.Load(writeTemp(t, head+validTargets+extra)); err == nil {
+			t.Errorf("%s: invalid configuration accepted", name)
+		}
+	}
+
+	replaced := map[string]string{ //nolint:gosec // test fixtures, not real credentials
+		"duplicate address": `
+backends:
+  - {name: main, role: primary, dsn: "${PRIMARY_DSN}"}
+  - {name: read1, role: replica, dsn: "${PRIMARY_DSN}"}
+`,
+		"mismatched database": `
+backends:
+  - {name: main, role: primary, dsn: "${PRIMARY_DSN}"}
+  - {name: read1, role: replica, dsn: "postgres://reader:reader@127.0.0.1:5433/other"}
+`,
+		"invalid name": `
+backends:
+  - {name: Bad-Name, role: primary, dsn: "${PRIMARY_DSN}"}
+`,
+		"two primaries": `
+backends:
+  - {name: main, role: primary, dsn: "${PRIMARY_DSN}"}
+  - {name: read1, role: primary, dsn: "${REPLICA_DSN}"}
+`,
+		"missing primary": `
+backends:
+  - {name: read1, role: replica, dsn: "${REPLICA_DSN}"}
+`,
+		"targets without pooling": `
+backends:
+  - {name: main, role: primary, dsn: "${PRIMARY_DSN}"}
+`,
+	}
+	for name, body := range replaced {
+		withPool := head + body
+		if name == "targets without pooling" {
+			withPool = `
+listen: "127.0.0.1:15432"` + body
+		}
+		if _, err := config.Load(writeTemp(t, withPool)); err == nil {
+			t.Errorf("%s: invalid configuration accepted", name)
+		}
+	}
+}
