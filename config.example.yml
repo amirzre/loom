@@ -45,8 +45,12 @@ health:
   recovery_successes: 2    # 1..10 consecutive successes before re-entry
 
 log:
-  level: "info"    # debug | info | warn | error
+  level: "info"    # debug | info | warn | error (SIGHUP-applicable; format requires restart)
   format: "text"   # json | text
+
+# SIGHUP re-reads this file. Only log.level, pool.max_size and routing.* apply
+# live; any other difference (including listen) rejects the whole reload and
+# requires a restart.
 
 queries:
   slow_threshold: "1s"      # backend round-trip ceiling, not queue or client time

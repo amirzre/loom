@@ -21,10 +21,6 @@ type AdapterConfig struct {
 	// behavior. Router requires Pool to be set.
 	Router *core.Router
 
-	// EventualReads opts out of keeping a client on the primary after a
-	// potential write. False keeps later reads on the primary until disconnect.
-	EventualReads bool
-
 	// Metrics records bounded routing observations. Nil uses NoopMetrics.
 	Metrics core.Metrics
 

@@ -106,6 +106,12 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			values: [][]string{{"normal", "error", "timeout"}},
 		},
 		{
+			name:   "loom_config_reload_total",
+			help:   "Configuration reload attempts by result.",
+			labels: []string{"result"},
+			values: [][]string{{"success", "rejected"}},
+		},
+		{
 			name:   "loom_router_decisions_total",
 			help:   "Routing decisions by configured target.",
 			labels: []string{"target"},

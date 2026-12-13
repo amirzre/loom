@@ -66,7 +66,7 @@ type session struct {
 	routingActive    bool
 	target           core.Target
 	dispatchClass    core.QueryClass
-	sticky           bool
+	wrote            bool
 	requiredPrepared map[string]parseDef
 	installed        map[string]bool
 }
@@ -358,16 +358,21 @@ func (s *session) acquireWithTiming(
 	pool := s.cfg.Pool
 	selected := core.Target{}
 	reason := "selected"
+	allowFallback := false
 
 	if s.cfg.Router != nil {
 		class := s.dispatchClass
-		if s.sticky {
+
+		// One decision snapshot keeps stickiness, selection and fallback
+		// consistent even if the policy is reloaded concurrently.
+		decision, err := s.cfg.Router.Decide(ctx, class, s.wrote)
+		allowFallback = decision.AllowFallback
+		if decision.Sticky {
 			class = core.Unknown
 			reason = "sticky"
 		}
 
-		var err error
-		selected, err = s.cfg.Router.Select(ctx, class)
+		selected = decision.Target
 		if err != nil {
 			s.target = core.Target{}
 			s.recordRoute("unavailable", err)
@@ -387,10 +392,10 @@ func (s *session) acquireWithTiming(
 		s.target = selected
 		s.recordRoute(reason, nil)
 
-		// Any potential write keeps this client on the primary until it
-		// disconnects, unless eventual reads were explicitly requested.
-		if s.routingActive && s.dispatchClass != core.Read && !s.cfg.EventualReads {
-			s.sticky = true
+		// Remember that this client may have written. Whether that forces
+		// primary is decided by the current reloadable policy at each admission.
+		if s.routingActive && s.dispatchClass != core.Read {
+			s.wrote = true
 		}
 	}
 
@@ -410,7 +415,7 @@ func (s *session) acquireWithTiming(
 	if err != nil &&
 		s.cfg.Router != nil &&
 		selected.Role == core.Replica &&
-		!s.cfg.Router.RejectsUnavailable() &&
+		allowFallback &&
 		acquireCtx.Err() == nil {
 
 		reason = "fallback"

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,16 +19,18 @@ func routedFixture(t *testing.T, eventual bool) (*Adapter, *core.Pool, *core.Poo
 	adapter, _, primary := pooledFixture(t, 2, 0)
 	_, _, replica := pooledFixture(t, 2, 0)
 
-	router, err := core.NewRouter(core.RouterConfig{Targets: []core.Target{
-		{Name: "main", Role: core.Primary, Pool: primary},
-		{Name: "read1", Role: core.Replica, Pool: replica},
-	}})
+	router, err := core.NewRouter(core.RouterConfig{
+		Targets: []core.Target{
+			{Name: "main", Role: core.Primary, Pool: primary},
+			{Name: "read1", Role: core.Replica, Pool: replica},
+		},
+		EventualReads: eventual,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	adapter.cfg.Router = router
-	adapter.cfg.EventualReads = eventual
 	return adapter, primary, replica
 }
 
@@ -56,6 +59,39 @@ func TestRoutingSimpleReadWriteAndSticky(t *testing.T) {
 	record = <-client.records
 	if record.Backend != "main" || primary.Snapshot().Idle != 1 {
 		t.Fatalf("read after write was not sticky: %+v", record)
+	}
+}
+
+func TestRoutingPolicyChangeAppliesToExistingSession(t *testing.T) {
+	adapter, _, _ := routedFixture(t, false)
+	client := pooledClient(t, adapter)
+
+	if err := client.query("INSERT INTO users VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	<-client.records
+
+	if err := client.query("SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
+	if record := <-client.records; record.Backend != "main" {
+		t.Fatalf("read after write was not sticky: %+v", record)
+	}
+
+	adapter.cfg.Router.SetPolicy(false, true)
+	if err := client.query("SELECT 2"); err != nil {
+		t.Fatal(err)
+	}
+	if record := <-client.records; record.Backend != "read1" {
+		t.Fatalf("eventual policy was not applied live: %+v", record)
+	}
+
+	adapter.cfg.Router.SetPolicy(false, false)
+	if err := client.query("SELECT 3"); err != nil {
+		t.Fatal(err)
+	}
+	if record := <-client.records; record.Backend != "main" {
+		t.Fatalf("sticky policy was not restored live: %+v", record)
 	}
 }
 
@@ -272,5 +308,43 @@ func TestRoutingRejectsMismatchedReplicaEncoding(t *testing.T) {
 
 	if _, _, err := s.acquireWithTiming(context.Background()); err == nil {
 		t.Fatal("incompatible replica encoding accepted")
+	}
+}
+
+// policyFlipContext flips the routing policy the first time a decision observes
+// its context. A consistent admission must keep the policy it captured.
+type policyFlipContext struct {
+	context.Context
+	router *core.Router
+	once   sync.Once
+}
+
+func (c *policyFlipContext) Err() error {
+	c.once.Do(func() { c.router.SetPolicy(true, false) })
+	return nil
+}
+
+func TestRoutingAdmissionKeepsPolicySnapshot(t *testing.T) {
+	adapter, _, _ := routedFixture(t, true)
+	adapter.cfg.Router.SetPolicy(false, true)
+	adapter.cfg.Router.SetAvailable("read1", false)
+
+	s := &session{
+		cfg:           adapter.cfg,
+		log:           adapter.log,
+		wrote:         true,
+		dispatchClass: core.Read,
+	}
+	s.lease = core.NewSession(adapter.cfg.Pool, core.SessionConfig{}, adapter.log)
+	s.lease.Authenticate()
+	defer s.lease.Close(context.Background(), nil)
+
+	ctx := &policyFlipContext{Context: context.Background(), router: adapter.cfg.Router}
+	backend, _, err := s.acquireWithTiming(ctx)
+	if err != nil {
+		t.Fatal("mixed routing policy rejected the client", err)
+	}
+	if backend == nil || s.target.Name != "main" {
+		t.Fatal("written session did not use the primary")
 	}
 }

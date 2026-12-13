@@ -60,12 +60,14 @@ type Target struct {
 }
 
 // RouterConfig describes the fixed target set built at startup.
+// RouterConfig defines a fixed startup target set and initial routing policy.
 type RouterConfig struct {
-	// Targets holds exactly one primary and at most sixteen targets overall.
+	// Targets contains exactly one primary and at most sixteen total targets.
 	Targets []Target
-	// RejectUnavailable refuses reads when configured replicas are unavailable
-	// instead of falling back to the primary.
+	// RejectUnavailable rejects reads if configured replicas are unavailable.
 	RejectUnavailable bool
+	// EventualReads allows eligible reads to use replicas after a potential write.
+	EventualReads bool
 }
 
 // routeTarget pairs an immutable target with its published health snapshot.
@@ -74,13 +76,20 @@ type routeTarget struct {
 	health atomic.Pointer[HealthSnapshot]
 }
 
+// routerPolicy is replaced as one value so readers never observe a mixed update.
+type routerPolicy struct {
+	rejectUnavailable bool
+	eventualReads     bool
+}
+
 // Router selects target pools for independent requests. It owns no goroutines
-// and performs no I/O; sessions still enforce their own leases.
+// and performs no I/O; sessions still enforce their own leases. Targets are
+// immutable while policy and health are published atomically.
 type Router struct {
 	targets []*routeTarget
 	primary Target
 	next    atomic.Uint64
-	reject  bool
+	policy  atomic.Pointer[routerPolicy]
 }
 
 // validTargetName matches bounded lowercase names suitable for metric labels.
@@ -98,7 +107,11 @@ func NewRouter(cfg RouterConfig) (*Router, error) {
 		return nil, fmt.Errorf("router: require 1-16 targets")
 	}
 
-	r := &Router{reject: cfg.RejectUnavailable}
+	r := &Router{}
+	r.policy.Store(&routerPolicy{
+		rejectUnavailable: cfg.RejectUnavailable,
+		eventualReads:     cfg.EventualReads,
+	})
 	names := make(map[string]bool, len(cfg.Targets))
 	pools := make(map[*Pool]bool, len(cfg.Targets))
 	primaries := 0
@@ -180,10 +193,27 @@ func (r *Router) Health(name string) HealthSnapshot {
 	return HealthSnapshot{}
 }
 
-// Select picks a target for class. Reads round-robin over available replicas;
-// every other class uses the primary. Pinning is applied by the owning session
-// before calling Select.
+// SetPolicy atomically replaces both routing policies. It is safe to call while
+// sessions select targets; the next admission observes either the old pair or
+// the new pair, never a mixture. Existing leases are unaffected.
+func (r *Router) SetPolicy(rejectUnavailable, eventualReads bool) {
+	r.policy.Store(&routerPolicy{
+		rejectUnavailable: rejectUnavailable,
+		eventualReads:     eventualReads,
+	})
+}
+
+// Select round-robins healthy replicas for Read; every other class uses the
+// primary. Pinning is applied by the owning session before calling Select.
 func (r *Router) Select(ctx context.Context, class QueryClass) (Target, error) {
+	return r.selectPolicy(ctx, class, r.policy.Load())
+}
+
+func (r *Router) selectPolicy(
+	ctx context.Context,
+	class QueryClass,
+	policy *routerPolicy,
+) (Target, error) {
 	if err := ctx.Err(); err != nil {
 		return Target{}, fmt.Errorf("router: select: %w", err)
 	}
@@ -209,12 +239,42 @@ func (r *Router) Select(ctx context.Context, class QueryClass) (Target, error) {
 		index := (r.next.Add(1) - 1) % uint64(count)
 		return available[index], nil
 	}
-	if replicas > 0 && r.reject {
+	if replicas > 0 && policy.rejectUnavailable {
 		return Target{}, ErrNoReplica
 	}
 	return r.primary, nil
 }
 
-// RejectsUnavailable reports whether the configured policy refuses reads when
-// no replica is available.
-func (r *Router) RejectsUnavailable() bool { return r.reject }
+// RejectsUnavailable reports the current no-replica admission policy.
+func (r *Router) RejectsUnavailable() bool { return r.policy.Load().rejectUnavailable }
+
+// EventualReads reports whether reads after a potential write may use replicas.
+func (r *Router) EventualReads() bool { return r.policy.Load().eventualReads }
+
+// RoutingDecision captures the target and policy of one admission. Its fields
+// remain stable across reloads, including a pre-dispatch acquisition fallback.
+type RoutingDecision struct {
+	// Target is the selected immutable backend identity.
+	Target Target
+	// Sticky indicates that an earlier potential write forces the primary.
+	Sticky bool
+	// AllowFallback permits primary fallback if replica acquisition fails.
+	AllowFallback bool
+}
+
+// Decide snapshots both policies once for consistent stickiness, selection and
+// fallback. Existing leases remain the session's responsibility.
+func (r *Router) Decide(ctx context.Context, class QueryClass, wrote bool) (RoutingDecision, error) {
+	policy := r.policy.Load()
+	decision := RoutingDecision{
+		Sticky:        wrote && !policy.eventualReads,
+		AllowFallback: !policy.rejectUnavailable,
+	}
+	if decision.Sticky {
+		class = Unknown
+	}
+
+	target, err := r.selectPolicy(ctx, class, policy)
+	decision.Target = target
+	return decision, err
+}

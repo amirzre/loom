@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -200,8 +201,13 @@ func (c Config) LogValue() slog.Value {
 // Load reads the YAML file at path, performs ${ENV_VAR} interpolation,
 // decodes with strict key validation (unknown keys return an error), and
 // validates required fields.
-func Load(path string) (*Config, error) {
-	raw, err := os.ReadFile(path)
+func Load(path string) (*Config, error) { return LoadContext(context.Background(), path) }
+
+// LoadContext loads a regular configuration file of at most 1 MiB. Cancellation
+// is checked around bounded filesystem reads and validation. No reader worker is
+// spawned; special files are opened nonblocking and rejected before reading.
+func LoadContext(ctx context.Context, path string) (*Config, error) {
+	raw, err := readConfig(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("config: read file %q: %w", path, err)
 	}
@@ -256,6 +262,10 @@ func Load(path string) (*Config, error) {
 
 	if err := validate(&cfg); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("config: load: %w", err)
 	}
 
 	return &cfg, nil
