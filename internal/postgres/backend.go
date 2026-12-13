@@ -2,8 +2,11 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/amirzre/loom/internal/core"
@@ -146,18 +149,67 @@ func interruptIO(ctx context.Context, conn net.Conn) func() {
 }
 
 // Dialer implements [core.BackendDialer] for PostgreSQL.
+//
+// URL DSNs have their TLS policy parsed and frozen at construction. TLS is then
+// negotiated in an owned dial callback before pgconn performs authentication;
+// pgconn's own TLS handling is disabled for that connection. Keyword DSNs keep
+// the standalone pgconn compatibility path.
 type Dialer struct {
-	dsn        string // PostgreSQL DSN passed to pgconn.Connect
-	addr       string // "host:port" extracted from the DSN for Addr() logging
-	maxMsgSize int    // cap for pgproto3 message body sizes
+	dsn         string // PostgreSQL DSN passed to pgconn.Connect
+	addr        string // "host:port" extracted from the DSN for Addr() logging
+	maxMsgSize  int    // cap for pgproto3 message body sizes
+	options     DialerOptions
+	settings    *backendSettings
+	settingsErr error
+	config      *pgconn.Config
+	urlDSN      bool
 }
 
-// NewDialer constructs a PostgreSQL Dialer.
+// NewDialer constructs a PostgreSQL Dialer. URL TLS material is snapshotted at
+// construction, so replacing a CA file afterwards does not affect this dialer.
 func NewDialer(dsn, addr string, maxMsgSize int) *Dialer {
 	if maxMsgSize <= 0 {
 		maxMsgSize = defaultMaxMessageSize
 	}
-	return &Dialer{dsn: dsn, addr: addr, maxMsgSize: maxMsgSize}
+
+	d := &Dialer{
+		dsn:        dsn,
+		addr:       addr,
+		maxMsgSize: maxMsgSize,
+		urlDSN:     strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://"),
+	}
+
+	if d.urlDSN {
+		d.settings, d.settingsErr = parseBackendSettings(dsn)
+		if d.settingsErr == nil {
+			config, err := pgconn.ParseConfig(d.settings.cleanDSN)
+			if err != nil {
+				d.settingsErr = fmt.Errorf("postgres: invalid backend configuration")
+			} else {
+				d.config = config
+			}
+		}
+	}
+	return d
+}
+
+// DialerOptions injects bounded backend TLS observability.
+type DialerOptions struct {
+	// Metrics receives backend TLS failures; nil uses no-op instruments.
+	Metrics core.Metrics
+	// Logger receives secret-free TLS failure categories; nil disables these logs.
+	Logger *slog.Logger
+}
+
+// NewDialerWithOptions validates and freezes TLS material before a pool starts.
+// Certificate changes require a restart.
+func NewDialerWithOptions(dsn, addr string, maxMsgSize int, options DialerOptions) (*Dialer, error) {
+	d := NewDialer(dsn, addr, maxMsgSize)
+	d.options = options
+	if d.settingsErr != nil {
+		return nil, d.settingsErr
+	}
+	return d, nil
 }
 
 // Dial implements [core.BackendDialer]. It establishes a new PostgreSQL
@@ -165,9 +217,9 @@ func NewDialer(dsn, addr string, maxMsgSize int) *Dialer {
 // underlying raw connection so Loom can use pgproto3 directly for the query
 // relay loop.
 func (d *Dialer) Dial(ctx context.Context) (core.Backend, error) {
-	pgConn, err := pgconn.Connect(ctx, d.dsn)
+	pgConn, err := d.connect(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("postgres dialer: connect %s: %w", d.addr, err)
+		return nil, err
 	}
 
 	hc, err := pgConn.Hijack()
@@ -187,3 +239,75 @@ func (d *Dialer) Dial(ctx context.Context) (core.Backend, error) {
 		txStatus:          'I',
 	}, nil
 }
+
+// connect negotiates TLS in an owned dial callback, then lets pgconn handle the
+// startup and authentication exchange over the resulting connection.
+func (d *Dialer) connect(ctx context.Context) (*pgconn.PgConn, error) {
+	if !d.urlDSN {
+		// Keep the standalone legacy keyword-DSN API; application config uses URLs.
+		conn, err := pgconn.Connect(ctx, d.dsn)
+		if err != nil {
+			return nil, &backendConnectError{err}
+		}
+		return conn, nil
+	}
+	if d.settingsErr != nil {
+		return nil, d.settingsErr
+	}
+
+	settings := d.settings
+	cfg := d.config.Copy()
+
+	metrics := d.options.Metrics
+	if metrics == nil {
+		metrics = core.NoopMetrics{}
+	}
+
+	originalDial := cfg.DialFunc
+	useTLS := settings.mode != "disable" && settings.mode != "allow"
+
+	cfg.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := originalDial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		if !useTLS {
+			return conn, nil
+		}
+
+		secure, err := (&BackendTLS{
+			Config:   settings.tlsConfig,
+			Optional: settings.mode == "prefer" && !settings.direct,
+			Direct:   settings.direct,
+		}).upgrade(ctx, conn, metrics, d.options.Logger)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return secure, nil
+	}
+
+	conn, err := pgconn.ConnectConfig(ctx, cfg)
+	if err != nil && settings.mode == "allow" {
+		// libpq's allow mode retries with TLS only when the server demands it.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "28000" {
+			useTLS = true
+			conn, err = pgconn.ConnectConfig(ctx, cfg)
+		}
+	}
+	if err != nil {
+		return nil, &backendConnectError{err}
+	}
+	return conn, nil
+}
+
+// backendConnectError keeps error text safe for logs while preserving the
+// underlying typed cause for callers and diagnostics.
+type backendConnectError struct{ cause error }
+
+func (e *backendConnectError) Error() string {
+	return "postgres dialer: backend connection failed"
+}
+
+func (e *backendConnectError) Unwrap() error { return e.cause }

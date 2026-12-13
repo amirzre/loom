@@ -136,6 +136,16 @@ func cmdRun(args []string) int {
 		adapterCfg.AllowPlaintext = cfg.ClientTLS.AllowPlaintext
 	}
 
+	// Direct relay negotiates upstream TLS inside the adapter; pooled mode freezes
+	// each target's TLS policy into its dialer below.
+	if !cfg.Pool.Enabled {
+		adapterCfg.BackendTLS, err = postgres.LoadBackendTLS(string(primaryBackend.DSN))
+		if err != nil {
+			logger.Error("backend TLS configuration invalid", "err", err)
+			return 1
+		}
+	}
+
 	var pool *core.Pool
 	var router *core.Router
 	var ownedPools []*core.Pool
@@ -167,8 +177,19 @@ func cmdRun(args []string) int {
 				return 1
 			}
 
+			// Snapshot each target's TLS policy before the pool starts; a later
+			// certificate replacement requires a restart.
+			dialer, tlsErr := postgres.NewDialerWithOptions(
+				string(target.DSN), address, 0,
+				postgres.DialerOptions{Metrics: registry, Logger: logger},
+			)
+			if tlsErr != nil {
+				logger.Error("backend TLS configuration invalid", "target", target.Name, "err", tlsErr)
+				return 1
+			}
+
 			targetPool := core.NewPool(
-				postgres.NewDialer(string(target.DSN), address, 0),
+				dialer,
 				core.PoolConfig{
 					Name:             target.Name,
 					MaxSize:          cfg.Pool.MaxSize,

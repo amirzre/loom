@@ -22,6 +22,10 @@ type AdapterConfig struct {
 	// plaintext-only listener.
 	ClientTLS *tls.Config
 
+	// BackendTLS enables explicit direct-relay upstream encryption. Pooled mode
+	// negotiates per-dialer TLS instead.
+	BackendTLS *BackendTLS
+
 	// AllowPlaintext permits unencrypted startup while ClientTLS is configured.
 	// It is an explicit opt-out; the safe default refuses plaintext.
 	AllowPlaintext bool
@@ -194,6 +198,15 @@ func (a *Adapter) Accept(ctx context.Context, client net.Conn) (core.AdapterSess
 		return nil, fmt.Errorf("postgres: dial: %w", err)
 	}
 
+	if a.cfg.BackendTLS != nil {
+		secure, tlsErr := a.cfg.BackendTLS.upgrade(handshakeCtx, upstream, a.cfg.Metrics, a.log)
+		if tlsErr != nil {
+			_ = upstream.Close()
+			return nil, tlsErr
+		}
+		upstream = secure
+	}
+
 	stopBackend := interruptIO(handshakeCtx, upstream)
 	defer stopBackend()
 
@@ -271,6 +284,19 @@ func relayAuth(cb *pgproto3.Backend, bf *pgproto3.Frontend) error {
 		response, err := cb.Receive()
 		if err != nil {
 			return fmt.Errorf("client auth receive: %w", err)
+		}
+
+		// Channel binding cannot span two independent TLS legs, so refuse it
+		// explicitly instead of relaying an unverifiable SCRAM exchange.
+		if sasl, ok := response.(*pgproto3.SASLInitialResponse); ok && sasl.AuthMechanism == "SCRAM-SHA-256-PLUS" {
+			cb.Send(&pgproto3.ErrorResponse{
+				Severity: "FATAL",
+				Code:     "0A000",
+				Message: "SCRAM channel binding cannot be relayed across independent TLS connections; " +
+					"configure channel_binding=disable for direct relay",
+			})
+			_ = cb.Flush()
+			return fmt.Errorf("postgres: direct relay does not support SCRAM channel binding")
 		}
 
 		bf.Send(response)

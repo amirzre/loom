@@ -115,7 +115,7 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			name:   "loom_tls_handshake_failures_total",
 			help:   "Failed PostgreSQL TLS handshakes or required-encryption refusals.",
 			labels: []string{"leg"},
-			values: [][]string{{"client"}},
+			values: [][]string{{"client", "backend"}},
 		},
 		{
 			name:   "loom_router_decisions_total",

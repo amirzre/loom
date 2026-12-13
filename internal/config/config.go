@@ -56,6 +56,45 @@ type ClientTLSConfig struct {
 	AllowPlaintext bool `yaml:"allow_plaintext"`
 }
 
+// validateBackendTLS rejects backend URL policies that cannot be verified
+// consistently at dial time. An empty or non-URL DSN keeps the legacy path.
+func validateBackendTLS(b BackendConfig) error {
+	if b.DSN == "" {
+		return nil
+	}
+
+	u, err := url.Parse(string(b.DSN))
+	if err != nil {
+		return nil
+	}
+	q, queryErr := url.ParseQuery(u.RawQuery)
+	if queryErr != nil {
+		return fmt.Errorf("backend URL contains a malformed query")
+	}
+	if strings.Contains(u.Hostname(), ",") {
+		return fmt.Errorf("backend URL must contain one host; use named backends")
+	}
+	if q.Has("service") || q.Has("servicefile") || os.Getenv("PGSERVICE") != "" {
+		return fmt.Errorf("backend service policy is unsupported; use explicit URL TLS settings")
+	}
+
+	switch q.Get("sslmode") {
+	case "", "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+	default:
+		return fmt.Errorf(
+			"backend sslmode must be disable, allow, prefer, require, verify-ca or verify-full",
+		)
+	}
+
+	if (q.Get("sslcert") == "") != (q.Get("sslkey") == "") {
+		return fmt.Errorf("backend sslcert and sslkey must be paired")
+	}
+	if v := q.Get("sslnegotiation"); v != "" && v != "postgres" && v != "direct" {
+		return fmt.Errorf("backend sslnegotiation must be postgres or direct")
+	}
+	return nil
+}
+
 // LogValue structurally redacts backend credentials when the entire config is logged.
 func (b BackendConfig) LogValue() slog.Value { return slog.GroupValue(slog.Any("dsn", b.DSN)) }
 
@@ -314,6 +353,15 @@ func expandEnvVars(s string) (string, error) {
 // optional fields, when specified, hold valid values.
 func validate(cfg *Config) error {
 	var errs []string
+
+	if err := validateBackendTLS(cfg.Backend); err != nil {
+		errs = append(errs, err.Error())
+	}
+	for _, target := range cfg.Backends {
+		if err := validateBackendTLS(BackendConfig{DSN: target.DSN}); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
 
 	if (cfg.ClientTLS.CertFile == "") != (cfg.ClientTLS.KeyFile == "") {
 		errs = append(errs, `"client_tls" requires cert_file and key_file together`)

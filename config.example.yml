@@ -51,6 +51,12 @@ client_tls:
   key_file: ""
   allow_plaintext: false   # explicit opt-out; needs certificates to be set
 
+# Backend TLS follows the DSN, and verification is explicit:
+#   postgres://user:pass@db.example/app?sslmode=verify-full&sslrootcert=/run/secrets/db-ca.pem
+# The same options work on each named backend. Omitting sslmode keeps the
+# legacy plaintext direct relay; pooled targets use libpq's prefer default.
+# A failed verification never downgrades to plaintext.
+
 log:
   level: "info"    # debug | info | warn | error (SIGHUP-applicable; format requires restart)
   format: "text"   # json | text
