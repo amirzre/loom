@@ -176,6 +176,7 @@ func restartOnlyChanges(current, next *config.Config) []string {
 	}
 
 	changed("listen", current.Listen != next.Listen)
+	changed("client_tls", !reflect.DeepEqual(current.ClientTLS, next.ClientTLS))
 	changed("backend", !reflect.DeepEqual(current.Backend, next.Backend))
 	changed("backends", !reflect.DeepEqual(current.Backends, next.Backends))
 	changed("admin", !reflect.DeepEqual(current.Admin, next.Admin))
@@ -223,7 +224,7 @@ func effectiveFormat(format string) string {
 // validation errors can contain expanded secrets, so the cause is never included.
 func safeReloadLoadError(err error) error {
 	known := []string{
-		"listen", "backend", "backends", "admin", "health", "queries",
+		"listen", "client_tls", "backend", "backends", "admin", "health", "queries",
 		"log.level", "log.format", "proxy", "pool", "routing",
 	}
 

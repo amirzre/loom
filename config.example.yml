@@ -44,6 +44,13 @@ health:
   timeout: "500ms"         # 1ms..interval
   recovery_successes: 2    # 1..10 consecutive successes before re-entry
 
+# PostgreSQL client TLS. Certificate/key changes require a restart. With files
+# configured, plaintext clients are refused unless allow_plaintext is set.
+client_tls:
+  cert_file: ""
+  key_file: ""
+  allow_plaintext: false   # explicit opt-out; needs certificates to be set
+
 log:
   level: "info"    # debug | info | warn | error (SIGHUP-applicable; format requires restart)
   format: "text"   # json | text

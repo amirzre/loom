@@ -125,6 +125,17 @@ func cmdRun(args []string) int {
 		DialTimeout:       dialTimeout,
 	}
 
+	// Validate TLS material before any listener starts so bad certificates fail
+	// fast instead of during client handshakes.
+	if cfg.ClientTLS.CertFile != "" {
+		adapterCfg.ClientTLS, err = postgres.LoadServerTLS(cfg.ClientTLS.CertFile, cfg.ClientTLS.KeyFile)
+		if err != nil {
+			logger.Error("client TLS configuration invalid", "err", err)
+			return 1
+		}
+		adapterCfg.AllowPlaintext = cfg.ClientTLS.AllowPlaintext
+	}
+
 	var pool *core.Pool
 	var router *core.Router
 	var ownedPools []*core.Pool

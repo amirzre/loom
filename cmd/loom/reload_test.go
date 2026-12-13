@@ -308,3 +308,22 @@ func TestReloadDiagnosticsDoNotContainExpandedValues(t *testing.T) {
 		t.Fatal("diagnostic lost field context", err)
 	}
 }
+
+func TestReloadClientTLSRequiresRestart(t *testing.T) {
+	f := newReloadFixture(t, "info", 2)
+
+	raw, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, []byte("\nclient_tls: {cert_file: cert.pem, key_file: key.pem}\n")...)
+	//nolint:gosec // test-owned temporary path
+	if err := os.WriteFile(f.path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err = f.reloader.Reload(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "restart") || !strings.Contains(err.Error(), "client_tls") {
+		t.Fatalf("TLS change not explicitly restart-only: %v", err)
+	}
+}

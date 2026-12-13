@@ -42,6 +42,20 @@ type BackendConfig struct {
 	DSN logging.Secret `yaml:"dsn"`
 }
 
+// ClientTLSConfig enables PostgreSQL SSLRequest termination for clients.
+type ClientTLSConfig struct {
+	// CertFile is the PEM server certificate chain. Empty disables client TLS.
+	CertFile string `yaml:"cert_file"`
+
+	// KeyFile is the matching PEM private key path, normally mounted from
+	// secret storage rather than committed.
+	KeyFile string `yaml:"key_file"`
+
+	// AllowPlaintext explicitly permits unencrypted clients alongside configured
+	// TLS. False is the safe default; enabling it without certificates is rejected.
+	AllowPlaintext bool `yaml:"allow_plaintext"`
+}
+
 // LogValue structurally redacts backend credentials when the entire config is logged.
 func (b BackendConfig) LogValue() slog.Value { return slog.GroupValue(slog.Any("dsn", b.DSN)) }
 
@@ -161,6 +175,9 @@ func (a AdminConfig) LogValue() slog.Value {
 
 // Config is Loom's single source of truth for runtime configuration.
 type Config struct {
+	// ClientTLS controls PostgreSQL client encryption. Certificate and key
+	// changes require a restart; plaintext opt-out is explicit.
+	ClientTLS ClientTLSConfig `yaml:"client_tls"`
 	// Backends is the optional named target list. It is exclusive with
 	// Backend and requires pooling.
 	Backends []TargetConfig `yaml:"backends"`
@@ -297,6 +314,13 @@ func expandEnvVars(s string) (string, error) {
 // optional fields, when specified, hold valid values.
 func validate(cfg *Config) error {
 	var errs []string
+
+	if (cfg.ClientTLS.CertFile == "") != (cfg.ClientTLS.KeyFile == "") {
+		errs = append(errs, `"client_tls" requires cert_file and key_file together`)
+	}
+	if cfg.ClientTLS.AllowPlaintext && cfg.ClientTLS.CertFile == "" {
+		errs = append(errs, `"client_tls.allow_plaintext" requires configured certificate files`)
+	}
 
 	if err := validateHealth(cfg.Health); err != nil {
 		errs = append(errs, err.Error())
