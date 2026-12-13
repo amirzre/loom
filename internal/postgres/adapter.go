@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"net"
@@ -17,13 +18,21 @@ const defaultMaxMessageSize = 256 * 1024 * 1024
 
 // AdapterConfig configures direct authenticated relay or explicit transaction pooling.
 type AdapterConfig struct {
+	// ClientTLS enables PostgreSQL SSLRequest termination. Nil keeps the legacy
+	// plaintext-only listener.
+	ClientTLS *tls.Config
+
+	// BackendTLS enables explicit direct-relay upstream encryption. Pooled mode
+	// negotiates per-dialer TLS instead.
+	BackendTLS *BackendTLS
+
+	// AllowPlaintext permits unencrypted startup while ClientTLS is configured.
+	// It is an explicit opt-out; the safe default refuses plaintext.
+	AllowPlaintext bool
+
 	// Router enables named multi-pool routing. Nil preserves the single-pool
 	// behavior. Router requires Pool to be set.
 	Router *core.Router
-
-	// EventualReads opts out of keeping a client on the primary after a
-	// potential write. False keeps later reads on the primary until disconnect.
-	EventualReads bool
 
 	// Metrics records bounded routing observations. Nil uses NoopMetrics.
 	Metrics core.Metrics
@@ -81,6 +90,14 @@ func NewAdapter(cfg AdapterConfig, log *slog.Logger) *Adapter {
 	if cfg.DialTimeout == 0 {
 		cfg.DialTimeout = 5 * time.Second
 	}
+	if cfg.ClientTLS != nil {
+		// Clone once so later mutation of the caller's config cannot race with
+		// concurrent handshakes.
+		cfg.ClientTLS = cfg.ClientTLS.Clone()
+		if cfg.ClientTLS.MinVersion < tls.VersionTLS12 {
+			cfg.ClientTLS.MinVersion = tls.VersionTLS12
+		}
+	}
 	return &Adapter{cfg: cfg, log: log}
 }
 
@@ -97,15 +114,11 @@ func (a *Adapter) Accept(ctx context.Context, client net.Conn) (core.AdapterSess
 		}
 	}()
 
-	reader := &queryReader{source: client, startup: true}
-	cb := pgproto3.NewBackend(reader, client)
-	cb.SetMaxBodyLen(a.cfg.MaxMessageSize)
-
-	startup, err := receiveStartup(cb, client)
+	state, err := a.acceptStartup(handshakeCtx, client)
 	if err != nil {
-		return nil, fmt.Errorf("postgres: startup: %w", err)
+		return nil, err
 	}
-	reader.startup = false
+	client, reader, cb, startup := state.conn, state.reader, state.backend, state.message
 
 	s := &session{
 		clientReader:  reader,
@@ -183,6 +196,15 @@ func (a *Adapter) Accept(ctx context.Context, client net.Conn) (core.AdapterSess
 	}
 	if err != nil {
 		return nil, fmt.Errorf("postgres: dial: %w", err)
+	}
+
+	if a.cfg.BackendTLS != nil {
+		secure, tlsErr := a.cfg.BackendTLS.upgrade(handshakeCtx, upstream, a.cfg.Metrics, a.log)
+		if tlsErr != nil {
+			_ = upstream.Close()
+			return nil, tlsErr
+		}
+		upstream = secure
 	}
 
 	stopBackend := interruptIO(handshakeCtx, upstream)
@@ -264,57 +286,22 @@ func relayAuth(cb *pgproto3.Backend, bf *pgproto3.Frontend) error {
 			return fmt.Errorf("client auth receive: %w", err)
 		}
 
+		// Channel binding cannot span two independent TLS legs, so refuse it
+		// explicitly instead of relaying an unverifiable SCRAM exchange.
+		if sasl, ok := response.(*pgproto3.SASLInitialResponse); ok && sasl.AuthMechanism == "SCRAM-SHA-256-PLUS" {
+			cb.Send(&pgproto3.ErrorResponse{
+				Severity: "FATAL",
+				Code:     "0A000",
+				Message: "SCRAM channel binding cannot be relayed across independent TLS connections; " +
+					"configure channel_binding=disable for direct relay",
+			})
+			_ = cb.Flush()
+			return fmt.Errorf("postgres: direct relay does not support SCRAM channel binding")
+		}
+
 		bf.Send(response)
 		if err := bf.Flush(); err != nil {
 			return fmt.Errorf("backend auth flush: %w", err)
 		}
-	}
-}
-
-// receiveStartup reads the first message(s) from the client.
-func receiveStartup(backend *pgproto3.Backend, conn net.Conn) (*pgproto3.StartupMessage, error) {
-	msg, err := backend.ReceiveStartupMessage()
-	if err != nil {
-		return nil, fmt.Errorf("receive: %w", err)
-	}
-
-	switch m := msg.(type) {
-	case *pgproto3.StartupMessage:
-		return m, nil
-
-	case *pgproto3.SSLRequest:
-		if _, err := conn.Write([]byte{'N'}); err != nil {
-			return nil, fmt.Errorf("send SSL-not-supported: %w", err)
-		}
-
-		next, err := backend.ReceiveStartupMessage()
-		if err != nil {
-			return nil, fmt.Errorf("receive after SSL rejection: %w", err)
-		}
-
-		sm, ok := next.(*pgproto3.StartupMessage)
-		if !ok {
-			return nil, fmt.Errorf("expected StartupMessage after SSL rejection, got %T", next)
-		}
-		return sm, nil
-
-	case *pgproto3.GSSEncRequest:
-		if _, err := conn.Write([]byte{'N'}); err != nil {
-			return nil, fmt.Errorf("send GSSEnc-not-supported: %w", err)
-		}
-
-		next, err := backend.ReceiveStartupMessage()
-		if err != nil {
-			return nil, fmt.Errorf("receive after GSSEnc rejection: %w", err)
-		}
-
-		sm, ok := next.(*pgproto3.StartupMessage)
-		if !ok {
-			return nil, fmt.Errorf("expected StartupMessage after GSSEnc rejection, got %T", next)
-		}
-		return sm, nil
-
-	default:
-		return nil, fmt.Errorf("unexpected startup message type %T", msg)
 	}
 }

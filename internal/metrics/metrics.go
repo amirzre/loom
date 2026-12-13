@@ -106,6 +106,18 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			values: [][]string{{"normal", "error", "timeout"}},
 		},
 		{
+			name:   "loom_config_reload_total",
+			help:   "Configuration reload attempts by result.",
+			labels: []string{"result"},
+			values: [][]string{{"success", "rejected"}},
+		},
+		{
+			name:   "loom_tls_handshake_failures_total",
+			help:   "Failed PostgreSQL TLS handshakes or required-encryption refusals.",
+			labels: []string{"leg"},
+			values: [][]string{{"client", "backend"}},
+		},
+		{
 			name:   "loom_router_decisions_total",
 			help:   "Routing decisions by configured target.",
 			labels: []string{"target"},

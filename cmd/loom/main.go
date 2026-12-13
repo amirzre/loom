@@ -83,7 +83,7 @@ func cmdRun(args []string) int {
 		return 1
 	}
 
-	logger := logging.New(logging.Config{
+	logger, logLevel := logging.NewWithLevel(logging.Config{
 		Level:  cfg.Log.Level,
 		Format: logging.Format(cfg.Log.Format),
 	})
@@ -125,9 +125,31 @@ func cmdRun(args []string) int {
 		DialTimeout:       dialTimeout,
 	}
 
+	// Validate TLS material before any listener starts so bad certificates fail
+	// fast instead of during client handshakes.
+	if cfg.ClientTLS.CertFile != "" {
+		adapterCfg.ClientTLS, err = postgres.LoadServerTLS(cfg.ClientTLS.CertFile, cfg.ClientTLS.KeyFile)
+		if err != nil {
+			logger.Error("client TLS configuration invalid", "err", err)
+			return 1
+		}
+		adapterCfg.AllowPlaintext = cfg.ClientTLS.AllowPlaintext
+	}
+
+	// Direct relay negotiates upstream TLS inside the adapter; pooled mode freezes
+	// each target's TLS policy into its dialer below.
+	if !cfg.Pool.Enabled {
+		adapterCfg.BackendTLS, err = postgres.LoadBackendTLS(string(primaryBackend.DSN))
+		if err != nil {
+			logger.Error("backend TLS configuration invalid", "err", err)
+			return 1
+		}
+	}
+
 	var pool *core.Pool
 	var router *core.Router
 	var ownedPools []*core.Pool
+	poolsByName := make(map[string]*core.Pool)
 
 	defer func() {
 		for _, owned := range ownedPools {
@@ -155,8 +177,19 @@ func cmdRun(args []string) int {
 				return 1
 			}
 
+			// Snapshot each target's TLS policy before the pool starts; a later
+			// certificate replacement requires a restart.
+			dialer, tlsErr := postgres.NewDialerWithOptions(
+				string(target.DSN), address, 0,
+				postgres.DialerOptions{Metrics: registry, Logger: logger},
+			)
+			if tlsErr != nil {
+				logger.Error("backend TLS configuration invalid", "target", target.Name, "err", tlsErr)
+				return 1
+			}
+
 			targetPool := core.NewPool(
-				postgres.NewDialer(string(target.DSN), address, 0),
+				dialer,
 				core.PoolConfig{
 					Name:             target.Name,
 					MaxSize:          cfg.Pool.MaxSize,
@@ -169,6 +202,7 @@ func cmdRun(args []string) int {
 			)
 
 			ownedPools = append(ownedPools, targetPool)
+			poolsByName[target.Name] = targetPool
 			targets = append(targets, core.Target{
 				Name: target.Name,
 				Role: core.Role(target.Role),
@@ -184,6 +218,7 @@ func cmdRun(args []string) int {
 			router, err = core.NewRouter(core.RouterConfig{
 				Targets:           targets,
 				RejectUnavailable: cfg.Routing.NoHealthyReplicas == "reject",
+				EventualReads:     cfg.Routing.ReadAfterWrite == "eventual",
 			})
 			if err != nil {
 				logger.Error("router initialization failed", "err", err)
@@ -199,7 +234,6 @@ func cmdRun(args []string) int {
 
 		adapterCfg.Pool = pool
 		adapterCfg.Router = router
-		adapterCfg.EventualReads = cfg.Routing.ReadAfterWrite == "eventual"
 		adapterCfg.AllowUnauthenticatedClients = cfg.Pool.AllowUnauthenticatedClients
 		adapterCfg.User = identity.User.Username()
 		adapterCfg.Database = identity.Path[1:]
@@ -252,6 +286,8 @@ func cmdRun(args []string) int {
 			}
 		}()
 	}
+
+	configReloader := newReloader(*configPath, logger, logLevel, poolsByName, router, registry, cfg)
 
 	monitor, err := core.NewQueryMonitor(core.QueryMonitorConfig{
 		Metrics:           registry,
@@ -350,37 +386,54 @@ func cmdRun(args []string) int {
 	signal.Notify(sigC, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigC)
 
-	select {
-	case err := <-serveErrC:
-		stopListening()
-		drainCtx, cancelDrain := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancelDrain()
-		if shutdownErr := srv.Shutdown(drainCtx); shutdownErr != nil {
-			logger.Warn("shutdown did not complete cleanly", "err", shutdownErr)
-		}
-		if err != nil {
-			logger.Error("server exited unexpectedly", "err", err)
+	// SIGHUP reloads the config file; one buffered slot coalesces duplicates.
+	reloadC := make(chan os.Signal, 1)
+	signal.Notify(reloadC, syscall.SIGHUP)
+	defer signal.Stop(reloadC)
+
+serving:
+	for {
+		select {
+		case err := <-serveErrC:
+			stopListening()
+			drainCtx, cancelDrain := context.WithTimeout(context.Background(), shutdownTimeout)
+			defer cancelDrain()
+			if shutdownErr := srv.Shutdown(drainCtx); shutdownErr != nil {
+				logger.Warn("shutdown did not complete cleanly", "err", shutdownErr)
+			}
+			if err != nil {
+				logger.Error("server exited unexpectedly", "err", err)
+				return 1
+			}
+			return 0
+
+		case <-adminErrC:
+			logger.Error("admin API exited unexpectedly", "err", admin.Err())
+			stopListening()
+
+			drainCtx, cancelDrain := context.WithTimeout(context.Background(), shutdownTimeout)
+			defer cancelDrain()
+			if shutdownErr := srv.Shutdown(drainCtx); shutdownErr != nil {
+				logger.Warn("shutdown did not complete cleanly", "err", shutdownErr)
+			}
 			return 1
+
+		case sig := <-sigC:
+			logger.Info("signal received, shutting down",
+				"signal", sig,
+				"shutdown_timeout", shutdownTimeout,
+			)
+			stopListening()
+			break serving
+
+		case <-reloadC:
+			reloadCtx, cancelReload := context.WithTimeout(context.Background(), 5*time.Second)
+			reloadErr := configReloader.Reload(reloadCtx)
+			cancelReload()
+			if reloadErr != nil {
+				logger.Error("configuration reload rejected", "err", reloadErr)
+			}
 		}
-		return 0
-
-	case <-adminErrC:
-		logger.Error("admin API exited unexpectedly", "err", admin.Err())
-		stopListening()
-
-		drainCtx, cancelDrain := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancelDrain()
-		if shutdownErr := srv.Shutdown(drainCtx); shutdownErr != nil {
-			logger.Warn("shutdown did not complete cleanly", "err", shutdownErr)
-		}
-		return 1
-
-	case sig := <-sigC:
-		logger.Info("signal received, shutting down",
-			"signal", sig,
-			"shutdown_timeout", shutdownTimeout,
-		)
-		stopListening()
 	}
 
 	shutCtx, cancelShut := context.WithTimeout(context.Background(), shutdownTimeout)

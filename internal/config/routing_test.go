@@ -126,3 +126,54 @@ backend: {dsn: "${PRIMARY_DSN}"}
 		}
 	}
 }
+
+func TestClientTLSConfiguration(t *testing.T) {
+	t.Setenv("TLS_DSN", "postgres://loom@localhost/loomdev")
+
+	base := "listen: 127.0.0.1:15432\nbackend: {dsn: '${TLS_DSN}'}\n"
+
+	for _, extra := range []string{
+		"client_tls: {cert_file: cert.pem}\n",
+		"client_tls: {key_file: key.pem}\n",
+		"client_tls: {allow_plaintext: true}\n",
+	} {
+		if _, err := config.Load(writeTemp(t, base+extra)); err == nil {
+			t.Errorf("invalid TLS configuration accepted: %s", extra)
+		}
+	}
+
+	cfg, err := config.Load(writeTemp(t, base+"client_tls: {cert_file: cert.pem, key_file: key.pem}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ClientTLS.AllowPlaintext {
+		t.Fatal("TLS enabled with an insecure plaintext default")
+	}
+}
+
+func TestBackendTLSModeValidation(t *testing.T) {
+	for _, mode := range []string{"disable", "allow", "prefer", "require", "verify-ca", "verify-full", "bad"} {
+		t.Setenv("TLS_MODE_DSN", "postgres://loom@localhost/loomdev?sslmode="+mode)
+
+		_, err := config.Load(writeTemp(t,
+			"listen: 127.0.0.1:15432\nbackend: {dsn: '${TLS_MODE_DSN}'}\n",
+		))
+		if mode == "bad" && err == nil {
+			t.Fatalf("unknown backend sslmode %q accepted at load time", mode)
+		}
+		if mode != "bad" && err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+	}
+}
+
+func TestMalformedBackendTLSQueryRejected(t *testing.T) {
+	t.Setenv("MALFORMED_TLS_DSN", "postgres://loom@localhost/db?sslmode=verify-full;sslrootcert=/ca.pem")
+
+	_, err := config.Load(writeTemp(t,
+		"listen: 127.0.0.1:15432\nbackend: {dsn: '${MALFORMED_TLS_DSN}'}\n",
+	))
+	if err == nil {
+		t.Fatal("malformed strict-mode query accepted")
+	}
+}

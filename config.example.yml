@@ -44,9 +44,26 @@ health:
   timeout: "500ms"         # 1ms..interval
   recovery_successes: 2    # 1..10 consecutive successes before re-entry
 
+# PostgreSQL client TLS. Certificate/key changes require a restart. With files
+# configured, plaintext clients are refused unless allow_plaintext is set.
+client_tls:
+  cert_file: ""
+  key_file: ""
+  allow_plaintext: false   # explicit opt-out; needs certificates to be set
+
+# Backend TLS follows the DSN, and verification is explicit:
+#   postgres://user:pass@db.example/app?sslmode=verify-full&sslrootcert=/run/secrets/db-ca.pem
+# The same options work on each named backend. Omitting sslmode keeps the
+# legacy plaintext direct relay; pooled targets use libpq's prefer default.
+# A failed verification never downgrades to plaintext.
+
 log:
-  level: "info"    # debug | info | warn | error
+  level: "info"    # debug | info | warn | error (SIGHUP-applicable; format requires restart)
   format: "text"   # json | text
+
+# SIGHUP re-reads this file. Only log.level, pool.max_size and routing.* apply
+# live; any other difference (including listen) rejects the whole reload and
+# requires a restart.
 
 queries:
   slow_threshold: "1s"      # backend round-trip ceiling, not queue or client time

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -39,6 +40,59 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 type BackendConfig struct {
 	// DSN is the PostgreSQL connection string
 	DSN logging.Secret `yaml:"dsn"`
+}
+
+// ClientTLSConfig enables PostgreSQL SSLRequest termination for clients.
+type ClientTLSConfig struct {
+	// CertFile is the PEM server certificate chain. Empty disables client TLS.
+	CertFile string `yaml:"cert_file"`
+
+	// KeyFile is the matching PEM private key path, normally mounted from
+	// secret storage rather than committed.
+	KeyFile string `yaml:"key_file"`
+
+	// AllowPlaintext explicitly permits unencrypted clients alongside configured
+	// TLS. False is the safe default; enabling it without certificates is rejected.
+	AllowPlaintext bool `yaml:"allow_plaintext"`
+}
+
+// validateBackendTLS rejects backend URL policies that cannot be verified
+// consistently at dial time. An empty or non-URL DSN keeps the legacy path.
+func validateBackendTLS(b BackendConfig) error {
+	if b.DSN == "" {
+		return nil
+	}
+
+	u, err := url.Parse(string(b.DSN))
+	if err != nil {
+		return nil
+	}
+	q, queryErr := url.ParseQuery(u.RawQuery)
+	if queryErr != nil {
+		return fmt.Errorf("backend URL contains a malformed query")
+	}
+	if strings.Contains(u.Hostname(), ",") {
+		return fmt.Errorf("backend URL must contain one host; use named backends")
+	}
+	if q.Has("service") || q.Has("servicefile") || os.Getenv("PGSERVICE") != "" {
+		return fmt.Errorf("backend service policy is unsupported; use explicit URL TLS settings")
+	}
+
+	switch q.Get("sslmode") {
+	case "", "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+	default:
+		return fmt.Errorf(
+			"backend sslmode must be disable, allow, prefer, require, verify-ca or verify-full",
+		)
+	}
+
+	if (q.Get("sslcert") == "") != (q.Get("sslkey") == "") {
+		return fmt.Errorf("backend sslcert and sslkey must be paired")
+	}
+	if v := q.Get("sslnegotiation"); v != "" && v != "postgres" && v != "direct" {
+		return fmt.Errorf("backend sslnegotiation must be postgres or direct")
+	}
+	return nil
 }
 
 // LogValue structurally redacts backend credentials when the entire config is logged.
@@ -160,6 +214,9 @@ func (a AdminConfig) LogValue() slog.Value {
 
 // Config is Loom's single source of truth for runtime configuration.
 type Config struct {
+	// ClientTLS controls PostgreSQL client encryption. Certificate and key
+	// changes require a restart; plaintext opt-out is explicit.
+	ClientTLS ClientTLSConfig `yaml:"client_tls"`
 	// Backends is the optional named target list. It is exclusive with
 	// Backend and requires pooling.
 	Backends []TargetConfig `yaml:"backends"`
@@ -200,8 +257,13 @@ func (c Config) LogValue() slog.Value {
 // Load reads the YAML file at path, performs ${ENV_VAR} interpolation,
 // decodes with strict key validation (unknown keys return an error), and
 // validates required fields.
-func Load(path string) (*Config, error) {
-	raw, err := os.ReadFile(path)
+func Load(path string) (*Config, error) { return LoadContext(context.Background(), path) }
+
+// LoadContext loads a regular configuration file of at most 1 MiB. Cancellation
+// is checked around bounded filesystem reads and validation. No reader worker is
+// spawned; special files are opened nonblocking and rejected before reading.
+func LoadContext(ctx context.Context, path string) (*Config, error) {
+	raw, err := readConfig(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("config: read file %q: %w", path, err)
 	}
@@ -258,6 +320,10 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("config: load: %w", err)
+	}
+
 	return &cfg, nil
 }
 
@@ -287,6 +353,22 @@ func expandEnvVars(s string) (string, error) {
 // optional fields, when specified, hold valid values.
 func validate(cfg *Config) error {
 	var errs []string
+
+	if err := validateBackendTLS(cfg.Backend); err != nil {
+		errs = append(errs, err.Error())
+	}
+	for _, target := range cfg.Backends {
+		if err := validateBackendTLS(BackendConfig{DSN: target.DSN}); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+
+	if (cfg.ClientTLS.CertFile == "") != (cfg.ClientTLS.KeyFile == "") {
+		errs = append(errs, `"client_tls" requires cert_file and key_file together`)
+	}
+	if cfg.ClientTLS.AllowPlaintext && cfg.ClientTLS.CertFile == "" {
+		errs = append(errs, `"client_tls.allow_plaintext" requires configured certificate files`)
+	}
 
 	if err := validateHealth(cfg.Health); err != nil {
 		errs = append(errs, err.Error())

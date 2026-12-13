@@ -149,6 +149,113 @@ func TestRouterValidationAndCancellation(t *testing.T) {
 	}
 }
 
+func TestRouterPolicyUpdatesAtomically(t *testing.T) {
+	mainPool, east := routingPool(t, "main"), routingPool(t, "east")
+	router, err := NewRouter(RouterConfig{Targets: []Target{
+		{Name: "main", Role: Primary, Pool: mainPool},
+		{Name: "east", Role: Replica, Pool: east},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if router.RejectsUnavailable() || router.EventualReads() {
+		t.Fatal("unexpected initial policy")
+	}
+
+	router.SetPolicy(true, true)
+	if !router.RejectsUnavailable() || !router.EventualReads() {
+		t.Fatal("policy update not visible")
+	}
+
+	router.SetAvailable("east", false)
+	if _, err := router.Select(context.Background(), Read); !errors.Is(err, ErrNoReplica) {
+		t.Fatalf("updated reject policy not applied: %v", err)
+	}
+
+	router.SetPolicy(false, false)
+	if router.RejectsUnavailable() || router.EventualReads() {
+		t.Fatal("policy reset not visible")
+	}
+	if got, err := router.Select(context.Background(), Read); err != nil || got.Name != "main" {
+		t.Fatalf("updated fallback policy not applied: %+v %v", got, err)
+	}
+}
+
+func TestRouterPolicyConcurrentReaders(t *testing.T) {
+	pool := routingPool(t, "main")
+	router, err := NewRouter(RouterConfig{Targets: []Target{
+		{Name: "main", Role: Primary, Pool: pool},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	for range 4 {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			for range 500 {
+				_, _ = router.Select(context.Background(), Read)
+				_ = router.RejectsUnavailable()
+				_ = router.EventualReads()
+			}
+		}()
+	}
+
+	for i := range 500 {
+		reject, eventual := i%2 == 0, i%3 == 0
+		router.SetPolicy(reject, eventual)
+		if got := router.RejectsUnavailable(); got != reject {
+			t.Errorf("reject = %v, want %v", got, reject)
+			break
+		}
+		if got := router.EventualReads(); got != eventual {
+			t.Errorf("eventual = %v, want %v", got, eventual)
+			break
+		}
+	}
+
+	for range 4 {
+		<-done
+	}
+}
+
+func TestDecisionCapturesFallbackPolicy(t *testing.T) {
+	mainPool, replica := routingPool(t, "main"), routingPool(t, "read1")
+	router, err := NewRouter(RouterConfig{
+		Targets: []Target{
+			{Name: "main", Role: Primary, Pool: mainPool},
+			{Name: "read1", Role: Replica, Pool: replica},
+		},
+		EventualReads: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	decision, err := router.Decide(context.Background(), Read, true)
+	if err != nil || decision.Target.Name != "read1" || decision.Sticky || !decision.AllowFallback {
+		t.Fatalf("unexpected decision: %+v %v", decision, err)
+	}
+
+	router.SetPolicy(true, false)
+	if !decision.AllowFallback {
+		t.Fatal("reload changed a captured decision")
+	}
+
+	decision, err = router.Decide(context.Background(), Read, true)
+	if err != nil || decision.Target.Name != "main" || !decision.Sticky || decision.AllowFallback {
+		t.Fatalf("unexpected decision after policy change: %+v %v", decision, err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := router.Decide(ctx, Read, false); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
 func BenchmarkRouterSelect(b *testing.B) {
 	pool := NewPool(timedDialer{&timedBackend{}}, PoolConfig{}, lifecycleLogger())
 	defer func() { _ = pool.Close() }()
