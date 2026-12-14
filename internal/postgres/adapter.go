@@ -18,6 +18,9 @@ const defaultMaxMessageSize = 256 * 1024 * 1024
 
 // AdapterConfig configures direct authenticated relay or explicit transaction pooling.
 type AdapterConfig struct {
+	// Cache enables explicitly allowlisted pooled result reuse. Nil disables it.
+	Cache *ResultCache
+
 	// ClientTLS enables PostgreSQL SSLRequest termination. Nil keeps the legacy
 	// plaintext-only listener.
 	ClientTLS *tls.Config
@@ -78,8 +81,8 @@ func NewAdapter(cfg AdapterConfig, log *slog.Logger) *Adapter {
 	if cfg.Pool != nil && (!cfg.AllowUnauthenticatedClients || cfg.User == "" || cfg.Database == "") {
 		panic("postgres: pooling requires explicit client auth opt-out and fixed identity")
 	}
-	if cfg.Router != nil && cfg.Pool == nil {
-		panic("postgres: routing requires pooling")
+	if (cfg.Router != nil || cfg.Cache != nil) && cfg.Pool == nil {
+		panic("postgres: routing and caching require pooling")
 	}
 	if cfg.Metrics == nil {
 		cfg.Metrics = core.NoopMetrics{}
@@ -164,6 +167,7 @@ func (a *Adapter) Accept(ctx context.Context, client net.Conn) (core.AdapterSess
 			return nil, fmt.Errorf("postgres: client encoding differs from pool")
 		}
 		s.clientEncoding = b.ParameterStatuses()["client_encoding"]
+		s.applicationName = startup.Parameters["application_name"]
 
 		cb.Send(&pgproto3.AuthenticationOk{})
 

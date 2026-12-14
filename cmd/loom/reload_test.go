@@ -327,3 +327,20 @@ func TestReloadClientTLSRequiresRestart(t *testing.T) {
 		t.Fatalf("TLS change not explicitly restart-only: %v", err)
 	}
 }
+
+func TestReloadCacheRequiresRestart(t *testing.T) {
+	f := newReloadFixture(t, "info", 2)
+
+	raw, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	//nolint:gosec // test-owned temporary path
+	if err := os.WriteFile(f.path, append(raw, []byte("\ncache: {ttl: 2s}\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.reloader.Reload(context.Background()); err == nil || !strings.Contains(err.Error(), "cache") {
+		t.Fatalf("cache change accepted: %v", err)
+	}
+}

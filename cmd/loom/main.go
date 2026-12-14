@@ -234,6 +234,27 @@ func cmdRun(args []string) int {
 
 		adapterCfg.Pool = pool
 		adapterCfg.Router = router
+
+		if v := cfg.Cache; v.Enabled {
+			policy, policyErr := postgres.NewCachePolicy(
+				v.AllowTables, v.DenyTables, v.AllowPatterns, v.DenyPatterns,
+			)
+			if policyErr != nil {
+				logger.Error("invalid cache policy", "err", policyErr)
+				return 1
+			}
+
+			store := core.NewMemoryCache(
+				v.TTL.Duration, v.MaxEntries, v.MaxBytes, v.MaxEntryBytes, registry,
+			)
+			adapterCfg.Cache = postgres.NewResultCache(store, policy, v.MaxBytes, v.MaxEntryBytes)
+			logger.Info("query result cache enabled",
+				"ttl", v.TTL.Duration,
+				"max_entries", v.MaxEntries,
+				"max_bytes", v.MaxBytes,
+			)
+		}
+
 		adapterCfg.AllowUnauthenticatedClients = cfg.Pool.AllowUnauthenticatedClients
 		adapterCfg.User = identity.User.Username()
 		adapterCfg.Database = identity.Path[1:]

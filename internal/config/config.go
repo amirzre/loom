@@ -214,6 +214,9 @@ func (a AdminConfig) LogValue() slog.Value {
 
 // Config is Loom's single source of truth for runtime configuration.
 type Config struct {
+	// Cache configures restart-only pooled query-result caching. Cached reads
+	// can be stale after writes until their TTL expires.
+	Cache CacheConfig `yaml:"cache"`
 	// ClientTLS controls PostgreSQL client encryption. Certificate and key
 	// changes require a restart; plaintext opt-out is explicit.
 	ClientTLS ClientTLSConfig `yaml:"client_tls"`
@@ -290,6 +293,12 @@ func LoadContext(ctx context.Context, path string) (*Config, error) {
 	dec.KnownFields(true)
 
 	cfg := Config{
+		Cache: CacheConfig{
+			TTL:           Duration{time.Second},
+			MaxEntries:    1024,
+			MaxBytes:      16 << 20,
+			MaxEntryBytes: 1 << 20,
+		},
 		Routing: RoutingConfig{
 			NoHealthyReplicas: "primary",
 			ReadAfterWrite:    "primary_until_disconnect",
@@ -371,6 +380,9 @@ func validate(cfg *Config) error {
 	}
 
 	if err := validateHealth(cfg.Health); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if err := validateCache(cfg); err != nil {
 		errs = append(errs, err.Error())
 	}
 	if err := validateRouting(cfg); err != nil {

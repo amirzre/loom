@@ -112,6 +112,18 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			values: [][]string{{"success", "rejected"}},
 		},
 		{
+			name: "loom_cache_hits_total",
+			help: "Eligible result-cache hits.",
+		},
+		{
+			name: "loom_cache_misses_total",
+			help: "Eligible result-cache misses.",
+		},
+		{
+			name: "loom_cache_evictions_total",
+			help: "Entries removed by capacity or observed expiry.",
+		},
+		{
 			name:   "loom_tls_handshake_failures_total",
 			help:   "Failed PostgreSQL TLS handshakes or required-encryption refusals.",
 			labels: []string{"leg"},

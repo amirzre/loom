@@ -8,6 +8,8 @@ import (
 
 // queryDTO is the JSON shape returned by the query history endpoints.
 type queryDTO struct {
+	CacheHit    bool                 `json:"cache_hit"`
+	CacheMiss   bool                 `json:"cache_miss"`
 	Timestamp   time.Time            `json:"timestamp"`
 	Fingerprint core.Fingerprint     `json:"fingerprint"`
 	DurationMS  float64              `json:"duration_ms"`
@@ -30,6 +32,8 @@ type queryDTO struct {
 // toQueryDTO converts a stored observation without exposing raw SQL or errors.
 func toQueryDTO(observation core.QueryObservation) queryDTO {
 	return queryDTO{
+		CacheHit:    observation.CacheHit,
+		CacheMiss:   observation.CacheMiss,
 		Timestamp:   observation.Timestamp,
 		Fingerprint: observation.Fingerprint,
 		DurationMS:  milliseconds(observation.Duration),

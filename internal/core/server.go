@@ -341,15 +341,21 @@ func (s *Server) serveProtocol(
 			s.cfg.Metrics.Counter("loom_errors_total").With("query").Add(1)
 		}
 		queryType := qr.Class.String()
-		poolName := qr.Pool
-		if poolName == "" {
-			poolName = "primary"
-		}
 
 		s.cfg.Metrics.Counter("loom_query_total").With(queryType, outcome).Add(1)
-		s.cfg.Metrics.Histogram("loom_query_backend_duration_seconds").With(queryType).Observe(qr.BackendDuration.Seconds())
-		s.cfg.Metrics.Histogram("loom_query_queue_wait_seconds").With(poolName).Observe(qr.QueueDuration.Seconds())
-		s.cfg.Metrics.Histogram("loom_query_client_duration_seconds").With(queryType).Observe(qr.ClientDuration.Seconds())
+		if !qr.CacheHit {
+			s.cfg.Metrics.Histogram("loom_query_backend_duration_seconds").
+				With(queryType).Observe(qr.BackendDuration.Seconds())
+
+			poolName := qr.Pool
+			if poolName == "" {
+				poolName = "primary"
+			}
+			s.cfg.Metrics.Histogram("loom_query_queue_wait_seconds").
+				With(poolName).Observe(qr.QueueDuration.Seconds())
+		}
+		s.cfg.Metrics.Histogram("loom_query_client_duration_seconds").
+			With(queryType).Observe(qr.ClientDuration.Seconds())
 
 		switch {
 		case qr.Err != nil:
@@ -389,6 +395,8 @@ func queryLogFor(log *slog.Logger, qr QueryRecord) *slog.Logger {
 
 	queryLog := log.With(
 		"fingerprints", shapes,
+		"cache_hit", qr.CacheHit,
+		"cache_miss", qr.CacheMiss,
 		"duration_ms", milliseconds(qr.Duration),
 		"queue_ms", milliseconds(qr.QueueDuration),
 		"backend_ms", milliseconds(qr.BackendDuration),

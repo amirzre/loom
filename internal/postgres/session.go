@@ -63,20 +63,35 @@ type session struct {
 
 	// Routing state; populated only when cfg.Router is non-nil.
 	clientEncoding   string
+	applicationName  string
 	routingActive    bool
 	target           core.Target
 	dispatchClass    core.QueryClass
 	wrote            bool
 	requiredPrepared map[string]parseDef
 	installed        map[string]bool
+
+	// Result-cache state for the current request cycle.
+	cached    *cacheCycle
+	cacheMiss bool
 }
 
 // RunLoop handles one complete request/response cycle per iteration.
 func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) error {
 	callback := onQuery
 	onQuery = func(q core.QueryRecord) {
-		if s.cfg.Router != nil {
+		q.CacheMiss = s.cacheMiss
+		if s.cacheHit() {
+			q.CacheHit = true
+			q.BackendDuration = 0
+			q.QueueDuration = 0
+			q.Backend = ""
+			q.BackendID = ""
+		}
+		if s.cfg.Router != nil || s.cfg.Cache != nil {
 			q.Class = Classify(q.SQL)
+		}
+		if s.cfg.Router != nil {
 			q.Pool = s.target.Name
 
 			// A policy rejection executes nowhere. Attribute its admission to
@@ -92,6 +107,8 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 			callback(q)
 		}
 	}
+
+	defer func() { s.endCache(ctx, false) }()
 
 	stop := interruptIO(ctx, s.clientConn)
 	defer stop()
@@ -165,10 +182,17 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 			return nil
 		}
 
+		s.cacheMiss = false
+		// PostgreSQL destroys the unnamed statement on every simple Query,
+		// including one answered from cache without a physical connection.
+		if _, simple := msg.(*pgproto3.Query); simple {
+			s.forgetStatement("")
+		}
+
 		var dispatch []pgproto3.FrontendMessage
 		dispatchSync := false
 
-		if s.cfg.Router != nil {
+		if s.cfg.Router != nil || s.cfg.Cache != nil {
 			if query, ok := msg.(*pgproto3.Query); ok {
 				s.dispatchClass = Classify(query.String)
 				s.requiredPrepared = nil
@@ -182,6 +206,10 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 					return collectErr
 				}
 			}
+		}
+
+		if key, eligible := s.cacheRequest(msg, dispatch); eligible {
+			s.beginCache(key)
 		}
 
 		b, acquisition, err := s.acquireWithTiming(ctx)
@@ -212,10 +240,10 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 			return err
 		}
 
-		if s.stopBackend == nil {
+		if b != nil && s.stopBackend == nil {
 			s.stopBackend = interruptIO(ctx, b.Conn())
 		}
-		s.dirty = true
+		s.dirty = b != nil
 
 		if query, ok := msg.(*pgproto3.Query); ok {
 			if len(s.pending) > 0 || s.extendedFailed {
@@ -225,25 +253,30 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 			qr := core.QueryRecord{
 				SQL:            query.String,
 				Fingerprints:   core.FingerprintSQL(query.String),
-				Backend:        b.Addr(),
 				QueueDuration:  acquisition.QueueDuration,
 				ClientDuration: readCost,
-				BackendID:      b.ID(),
 			}
 
 			started := time.Now()
-			b.Frontend().Send(query)
-			if err := b.Frontend().Flush(); err != nil {
-				qr.Err = fmt.Errorf("postgres: query flush: %w", err)
-				qr.BackendDuration = time.Since(started)
-				qr.Duration = time.Since(decodedAt) + readCost
-				onQuery(qr)
-				return qr.Err
+			if b != nil {
+				qr.Backend = b.Addr()
+				qr.BackendID = b.ID()
+				b.Frontend().Send(query)
+				if err := b.Frontend().Flush(); err != nil {
+					qr.Err = fmt.Errorf("postgres: query flush: %w", err)
+					qr.BackendDuration = time.Since(started)
+					qr.Duration = time.Since(decodedAt) + readCost
+					onQuery(qr)
+					return qr.Err
+				}
 			}
 
 			if _, err := s.drainSimple(ctx, qr, started, decodedAt, onQuery); err != nil {
 				return err
 			}
+			// Error responses already discarded the capture; a complete idle
+			// SELECT is what remains eligible for storage.
+			s.endCache(ctx, true)
 			continue
 		}
 
@@ -256,10 +289,12 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 		readBefore = s.clientReader.duration
 		var sync bool
 
-		if s.cfg.Router != nil {
+		if s.cfg.Router != nil || s.cfg.Cache != nil {
 			sync = dispatchSync
-			for _, buffered := range dispatch {
-				b.Frontend().Send(buffered)
+			if b != nil {
+				for _, buffered := range dispatch {
+					b.Frontend().Send(buffered)
+				}
 			}
 		} else {
 			sync, err = s.sendExtended(msg)
@@ -271,7 +306,10 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 		}
 
 		started := time.Now()
-		joinFlush := s.flushAsync()
+		joinFlush := func(err error) error { return err }
+		if b != nil {
+			joinFlush = s.flushAsync()
+		}
 		state, records, err := s.drainExtended(sync, started)
 
 		err = joinFlush(err)
@@ -314,6 +352,7 @@ func (s *session) RunLoop(ctx context.Context, onQuery func(core.QueryRecord)) e
 			return err
 		}
 
+		s.endCache(ctx, sync && !s.extendedFailed)
 		if sync {
 			s.admissionQueue = 0
 			s.admissionClient = 0
@@ -398,6 +437,11 @@ func (s *session) acquireWithTiming(
 			s.wrote = true
 		}
 	}
+
+	if s.lookup(ctx) {
+		return nil, timing, nil
+	}
+	s.cacheMiss = s.cached != nil
 
 	// Routed attempts share one admission deadline. Dialing and checks still
 	// get their own operation timeout inside the pool.
@@ -612,6 +656,15 @@ func (s *session) finish(ctx context.Context, state core.TransactionState) error
 	}
 	s.dirty = false
 
+	if s.cacheHit() {
+		// A replayed response never acquired a backend; only client-visible
+		// portal state needs clearing.
+		clear(s.portals)
+		clear(s.parameters)
+		s.portalBytes = 0
+		return nil
+	}
+
 	if s.lease != nil {
 		cleanupCtx, cancel := context.WithTimeout(ctx, s.cfg.DialTimeout)
 		err := s.lease.Complete(cleanupCtx, state)
@@ -714,7 +767,7 @@ func (s *session) drainSimple(
 	}()
 
 	for {
-		msg, err := s.current.Frontend().Receive()
+		msg, err := s.receiveResponse()
 		if err != nil {
 			return 0, fmt.Errorf("postgres: backend receive: %w", err)
 		}
@@ -942,6 +995,16 @@ func (s *session) messageSQL(msg pgproto3.FrontendMessage) string {
 	return ""
 }
 
+// forgetStatement drops one named statement from the logical and installed
+// state, accounting for its bounded byte budget.
+func (s *session) forgetStatement(name string) {
+	if old, ok := s.prepared[name]; ok {
+		s.preparedBytes -= len(name) + len(old.sql) + 4*len(old.oids)
+	}
+	delete(s.prepared, name)
+	delete(s.installed, name)
+}
+
 func (s *session) statementSQL(name string) string {
 	for i := len(s.pending) - 1; i >= 0; i-- {
 		if s.pending[i].kind == 'P' && s.pending[i].name == name {
@@ -978,7 +1041,7 @@ func (s *session) drainExtended(
 	}()
 
 	for untilReady || (len(s.pending) > 0 && !s.extendedFailed) {
-		msg, err := s.current.Frontend().Receive()
+		msg, err := s.receiveResponse()
 		if err != nil {
 			return 0, records, fmt.Errorf("postgres: extended response: %w", err)
 		}
@@ -999,6 +1062,9 @@ func (s *session) drainExtended(
 			return state, records, err
 
 		case *pgproto3.ErrorResponse:
+			if len(s.pending) > 0 && s.pending[0].kind == 'P' && s.pending[0].name == "" {
+				s.forgetStatement("")
+			}
 			qr := s.extendedFailure(pgconn.ErrorResponseToPgError(m), interval)
 			qr.BackendDuration = nonnegative(time.Since(interval) - (s.clientWriteTime - writeAt))
 			qr.ClientDuration = s.clientWriteTime - writeAt
@@ -1050,6 +1116,12 @@ func (s *session) drainExtended(
 				if nextBytes > s.cfg.MaxMessageSize || (len(s.prepared) >= 128 && !exists) {
 					return 0, records, fmt.Errorf("postgres: prepared statement limit exceeded")
 				}
+				if s.current != nil {
+					if s.installed == nil {
+						s.installed = make(map[string]bool)
+					}
+					s.installed[op.name] = true
+				}
 				s.prepared[op.name] = op.parse
 				s.preparedBytes = nextBytes
 
@@ -1077,10 +1149,7 @@ func (s *session) drainExtended(
 
 			case 'C':
 				if op.target == 'S' {
-					if old, ok := s.prepared[op.name]; ok {
-						s.preparedBytes -= len(op.name) + len(old.sql) + 4*len(old.oids)
-					}
-					delete(s.prepared, op.name)
+					s.forgetStatement(op.name)
 				} else {
 					if old, ok := s.portals[op.name]; ok {
 						s.portalBytes -= len(op.name) +
@@ -1097,16 +1166,21 @@ func (s *session) drainExtended(
 					duration = time.Since(s.admissionStarted)
 				}
 
+				var backend, backendID string
+				if s.current != nil {
+					backend = s.current.Addr()
+					backendID = s.current.ID()
+				}
 				records = append(records, core.QueryRecord{
 					SQL:             op.sql,
 					Parameters:      op.parameters,
 					Fingerprints:    core.FingerprintSQL(op.sql),
-					Backend:         s.current.Addr(),
+					Backend:         backend,
 					Duration:        duration,
 					BackendDuration: nonnegative(time.Since(interval) - (s.clientWriteTime - writeAt)),
 					ClientDuration:  s.clientWriteTime - writeAt,
 					RowCount:        op.rows,
-					BackendID:       s.current.ID(),
+					BackendID:       backendID,
 				})
 			}
 		}
