@@ -70,6 +70,12 @@ func (c QueryMonitorConfig) Validate() error {
 // QueryObservation describes one execution against its prior successful samples.
 // It contains no raw SQL, parameter values, or backend error text.
 type QueryObservation struct {
+	// CacheHit identifies a replay that did not touch a backend.
+	CacheHit bool `json:"cache_hit"`
+
+	// CacheMiss identifies an eligible lookup that went to the backend.
+	CacheMiss bool `json:"cache_miss"`
+
 	// Timestamp is observation completion time in UTC. It is never used to
 	// measure durations.
 	Timestamp time.Time `json:"timestamp"`
@@ -189,6 +195,8 @@ func NewQueryMonitor(cfg QueryMonitorConfig) (*QueryMonitor, error) {
 // window, so a sample is never compared against itself.
 func (m *QueryMonitor) Observe(q QueryRecord) QueryObservation {
 	o := QueryObservation{
+		CacheHit:        q.CacheHit,
+		CacheMiss:       q.CacheMiss,
 		Timestamp:       time.Now().UTC(),
 		Duration:        q.Duration,
 		QueueDuration:   q.QueueDuration,
@@ -199,7 +207,7 @@ func (m *QueryMonitor) Observe(q QueryRecord) QueryObservation {
 		BackendID:       q.BackendID,
 		Failed:          q.Err != nil,
 		Backend:         q.Backend,
-		Slow:            q.BackendDuration > m.cfg.SlowThreshold,
+		Slow:            !q.CacheHit && q.BackendDuration > m.cfg.SlowThreshold,
 	}
 
 	if len(q.Fingerprints) == 1 {
@@ -208,7 +216,8 @@ func (m *QueryMonitor) Observe(q QueryRecord) QueryObservation {
 		o.Fingerprint = FingerprintSQL("")[0]
 	}
 
-	eligible := q.Err == nil &&
+	eligible := !q.CacheHit &&
+		q.Err == nil &&
 		q.BackendDuration > 0 &&
 		q.Backend != "" &&
 		len(q.Backend) <= 512 &&

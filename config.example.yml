@@ -86,3 +86,16 @@ pool:
   max_wait: "5s"            # 0s rejects immediately when all backends are occupied
   max_waiters: 128
   idle_in_transaction_timeout: "30s" # 0s disables this timeout
+
+# Disabled by default. Eligible reads can stay stale after writes until TTL.
+# Requires pooling plus allow_tables or allow_patterns before enabling.
+cache:
+  enabled: false
+  ttl: 1s
+  max_entries: 1024
+  max_bytes: 16777216
+  max_entry_bytes: 1048576
+  allow_tables: []
+  allow_patterns: []
+  deny_tables: []
+  deny_patterns: []

@@ -26,6 +26,12 @@ type AdapterSession interface {
 
 // QueryRecord is engine-neutral observability data for an execution or failed attempt.
 type QueryRecord struct {
+	// CacheHit identifies a replay that did not touch a backend.
+	CacheHit bool `json:"cache_hit"`
+
+	// CacheMiss identifies an eligible lookup that went to the backend.
+	CacheMiss bool `json:"cache_miss"`
+
 	// Class is the adapter's conservative execution classification. It is
 	// Unknown unless the adapter classified the statement.
 	Class QueryClass
