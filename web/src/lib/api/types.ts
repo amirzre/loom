@@ -8,6 +8,8 @@ export interface Fingerprint {
 
 /** One completed query observation, including its timing and classification. */
 export interface Query {
+  /** Monotonic sequence assigned by the live stream; absent in REST responses. */
+  sequence?: string;
   cache_hit: boolean;
   cache_miss: boolean;
   timestamp: string;
@@ -76,3 +78,16 @@ export interface Sample {
   p95: number | null;
   clients: number;
 }
+
+/** One live WebSocket frame containing newly completed query observations. */
+export interface QueryFrame {
+  type: 'queries';
+  instance_id: string;
+  cursor: string;
+  reset: boolean;
+  dropped: number;
+  queries: Query[];
+}
+
+/** Connection state of the live query stream. */
+export type StreamStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';

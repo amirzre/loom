@@ -409,6 +409,9 @@ func cmdRun(args []string) int {
 		defer func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
+			if err := handler.Shutdown(ctx); err != nil {
+				logger.Warn("admin query stream shutdown did not complete cleanly", "err", err)
+			}
 			if err := admin.Shutdown(ctx); err != nil {
 				logger.Warn("admin API shutdown did not complete cleanly", "err", err)
 			}

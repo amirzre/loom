@@ -85,12 +85,12 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			labels: []string{"route", "method", "status"},
 			values: [][]string{
 				{
-					"/api/v1/overview", "/healthz", "/metrics", "/api/v1/status", "/api/v1/pools",
-					"/api/v1/queries/recent", "/api/v1/queries/slow",
-					"/api/v1/queries/anomalous", "other",
+					"/api/v1/ws/queries", "/api/v1/overview", "/healthz", "/metrics",
+					"/api/v1/status", "/api/v1/pools", "/api/v1/queries/recent",
+					"/api/v1/queries/slow", "/api/v1/queries/anomalous", "other",
 				},
 				{"GET", "other"},
-				{"2xx", "3xx", "4xx", "5xx"},
+				{"1xx", "2xx", "3xx", "4xx", "5xx"},
 			},
 		},
 		{
@@ -98,6 +98,16 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			help:   "Authentication failures by surface.",
 			labels: []string{"surface"},
 			values: [][]string{{"admin_api", "client"}},
+		},
+		{
+			name:   "loom_dashboard_stream_total",
+			help:   "Dashboard query stream admission and write failures.",
+			labels: []string{"result"},
+			values: [][]string{{"connected", "capacity", "error"}},
+		},
+		{
+			name: "loom_dashboard_stream_dropped_total",
+			help: "Per-reader query records missed due to bounded history overwrite.",
 		},
 		{
 			name:   "loom_client_connections_total",
@@ -209,9 +219,9 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			help:   "Admin HTTP request latency.",
 			labels: []string{"route"},
 			values: [][]string{{
-				"/api/v1/overview", "/healthz", "/metrics", "/api/v1/status", "/api/v1/pools",
-				"/api/v1/queries/recent", "/api/v1/queries/slow",
-				"/api/v1/queries/anomalous", "other",
+				"/api/v1/ws/queries", "/api/v1/overview", "/healthz", "/metrics",
+				"/api/v1/status", "/api/v1/pools", "/api/v1/queries/recent",
+				"/api/v1/queries/slow", "/api/v1/queries/anomalous", "other",
 			}},
 		},
 		{
@@ -264,6 +274,10 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 	}
 
 	for _, d := range []definition{
+		{
+			name: "loom_dashboard_stream_clients",
+			help: "Currently admitted dashboard query stream handlers.",
+		},
 		{
 			name: "loom_client_connections_active",
 			help: "Currently connected clients.",

@@ -1869,3 +1869,128 @@ dialog::backdrop {
     min-width: 0;
   }
 }
+
+/* Live query feed and virtualized table */
+.feed-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid hsl(var(--border-control));
+  padding: 8px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: hsl(var(--text-secondary));
+  background: hsl(var(--surface-1));
+}
+
+.secondary-button:hover {
+  background: hsl(var(--surface-2));
+  color: hsl(var(--text-primary));
+}
+
+.virtual-scroll {
+  max-height: 540px;
+  overflow-y: auto;
+  overflow-anchor: none;
+}
+
+.virtual-table {
+  min-width: 940px;
+  table-layout: fixed;
+}
+
+.virtual-table th:first-child {
+  width: 38%;
+}
+
+.virtual-table th:nth-child(2) {
+  width: 20%;
+}
+
+.virtual-table th:last-child {
+  width: 48px;
+}
+
+.virtual-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: hsl(var(--surface-1));
+}
+
+.virtual-table td {
+  height: 64px;
+  max-height: 64px;
+}
+
+.virtual-table .query-badges {
+  overflow: hidden;
+}
+
+.virtual-spacer td {
+  padding: 0;
+  border: 0;
+  height: 0;
+}
+
+.paused-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid hsl(var(--border-hairline));
+  border-radius: 4px;
+  background: hsl(var(--surface-2));
+  margin-bottom: 16px;
+  font-size: 12px;
+  color: hsl(var(--text-secondary));
+}
+
+.paused-banner .text-link {
+  margin-left: auto;
+  color: hsl(var(--accent));
+}
+
+.stream-notice {
+  margin-top: 0;
+  margin-bottom: 16px;
+}
+
+.query-skeleton {
+  min-height: 64px;
+  height: 64px;
+  border-top: 1px solid hsl(var(--border-hairline));
+}
+
+.query-skeleton::after {
+  inset: 16px 24px;
+  border-radius: 4px;
+}
+
+.query-feed-note {
+  display: block;
+  margin-top: 4px;
+  color: hsl(var(--status-degraded));
+}
+
+@media (max-width: 768px) {
+  .virtual-table {
+    min-width: 940px;
+  }
+
+  .paused-banner {
+    flex-wrap: wrap;
+  }
+
+  .feed-controls {
+    gap: 8px;
+  }
+}

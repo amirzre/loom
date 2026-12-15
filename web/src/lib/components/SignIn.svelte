@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { ArrowRight, KeyRound, Eye, EyeOff, ShieldCheck, Activity, Database } from '@lucide/svelte';
+  import {
+    ArrowRight,
+    KeyRound,
+    Eye,
+    EyeOff,
+    ShieldCheck,
+    Activity,
+    Database,
+  } from '@lucide/svelte';
   import { api, ApiError } from '../api/client';
   import Brand from './Brand.svelte';
 
@@ -42,7 +50,11 @@
         <span class="status-dot accent"></span>
         YOUR DATABASE. IN FOCUS.
       </span>
-      <h1>Clarity at every<br />connection.</h1>
+      <h1>
+        Clarity at every
+        <br />
+        connection.
+      </h1>
       <p>
         A clear view of the queries, connections, and performance that keep your applications
         running.
@@ -101,9 +113,7 @@
 
       <div class="secure-note">
         <ShieldCheck size={15} />
-        <span>
-          Your token stays in memory and is cleared when you sign out or close this page.
-        </span>
+        <span>Your token stays in memory and is cleared when you sign out or close this page.</span>
       </div>
     </section>
   </main>

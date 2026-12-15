@@ -1,21 +1,24 @@
 <script lang="ts">
   import type { DashboardState } from '../stores/dashboard';
-  import type { Query } from '../api/types';
-  import {
-    Activity,
-    ArrowRight,
-    Users,
-    Timer,
-    Layers,
-  } from '@lucide/svelte';
-  import { duration, number, uptime } from '../format';
+  import type { Query, StreamStatus } from '../api/types';
+  import { Activity, ArrowRight, Users, Timer, Layers } from '@lucide/svelte';
+  import { number, uptime } from '../format';
   import TrafficChart from '../components/TrafficChart.svelte';
   import PoolSummary from '../components/PoolSummary.svelte';
   import QueryTable from '../components/QueryTable.svelte';
   import EmptyState from '../components/EmptyState.svelte';
 
-  let { state: data, onSelect }: { state: DashboardState; onSelect: (query: Query) => void } =
-    $props();
+  let {
+    state: data,
+    queries,
+    queryStatus = 'connecting',
+    onSelect,
+  }: {
+    state: DashboardState;
+    queries: Query[];
+    queryStatus?: StreamStatus;
+    onSelect: (query: Query) => void;
+  } = $props();
 
   let minutes = $state(5);
   let mode = $state<'qps' | 'p95'>('qps');
@@ -44,7 +47,7 @@
 
 {#if !overview}
   <div class="stats-strip skeleton-block" aria-label="Loading dashboard statistics">
-    {#each [1, 2, 3, 4] as item}
+    {#each [1, 2, 3, 4] as item (item)}
       <div class="stat skeleton">
         <span></span>
         <strong></strong>
@@ -60,7 +63,8 @@
     <div class="stat hero-stat">
       <div class="stat-label"><Activity size={15} />Query throughput</div>
       <div class="stat-number mono">
-        {qps === null ? '—' : number(qps, 1)}<span>q/s</span>
+        {qps === null ? '—' : number(qps, 1)}
+        <span>q/s</span>
       </div>
       <div class="stat-caption">
         {qps === null
@@ -81,12 +85,14 @@
 
     <div class="stat">
       <div class="stat-label">
-        <Timer size={15} />Backend latency <span class="tiny-tag">p95</span>
+        <Timer size={15} />Backend latency
+        <span class="tiny-tag">p95</span>
       </div>
       <div class="stat-number mono">
         {overview.backend_samples
           ? number(overview.backend_p95_ms, overview.backend_p95_ms < 10 ? 2 : 1)
-          : '—'}<span>ms</span>
+          : '—'}
+        <span>ms</span>
       </div>
       <div class="stat-caption">
         {overview.backend_samples
@@ -165,9 +171,7 @@
       <footer class="chart-footer">
         <span>
           <span class="legend-line"></span>
-          {mode === 'qps'
-            ? 'Completed queries per second'
-            : 'p95 of retained backend executions'}
+          {mode === 'qps' ? 'Completed queries per second' : 'p95 of retained backend executions'}
         </span>
         <span class="text-muted">Observed while this dashboard is open</span>
       </footer>
@@ -181,13 +185,22 @@
       <div>
         <h2>
           Recent queries
-          <span class="count-chip mono">{Math.min(data.queries.length, 6)}</span>
+          <span class="count-chip mono">{Math.min(queries.length, 6)}</span>
         </h2>
-        <p class="small text-muted">Normalized query shapes. No literal values.</p>
+        <p class="small text-muted">
+          Normalized query shapes. No literal values.
+          {#if queryStatus !== 'connected'}
+            <span class="query-feed-note">
+              {queryStatus === 'connecting'
+                ? 'Feed connecting…'
+                : 'Feed reconnecting · recent rows may be stale'}
+            </span>
+          {/if}
+        </p>
       </div>
       <a class="text-link" href="#/queries">View all queries<ArrowRight size={15} /></a>
     </header>
-    <QueryTable queries={data.queries.slice(0, 6)} {onSelect} compact />
+    <QueryTable queries={queries.slice(0, 6)} {onSelect} compact />
   </section>
 
   <div class="overview-footnotes">
@@ -196,7 +209,9 @@
       {overview.running ? 'Proxy is accepting connections' : 'Proxy is not accepting connections'}
     </span>
     <span class="mono">
-      Up {uptime(overview.uptime_seconds)}<span class="separator">/</span>{overview.version || 'dev'}
+      Up {uptime(overview.uptime_seconds)}
+      <span class="separator">/</span>
+      {overview.version || 'dev'}
     </span>
   </div>
 {/if}

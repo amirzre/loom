@@ -90,7 +90,7 @@
       ? 'Observed query throughput over time, in queries per second'
       : 'Recent backend p95 latency over time, in milliseconds'}
   >
-    {#each [0, 1, 2, 3, 4] as step}
+    {#each [0, 1, 2, 3, 4] as step (step)}
       <line
         class="chart-grid"
         x1={left}
@@ -121,24 +121,14 @@
         y1={top}
         y2={height - bottom}
       />
-      <circle
-        cx={x(selected.timestamp)}
-        cy={y(selected[mode] ?? 0)}
-        r="4"
-        class="chart-point"
-      />
+      <circle cx={x(selected.timestamp)} cy={y(selected[mode] ?? 0)} r="4" class="chart-point" />
     {/if}
 
     {#if data.length}
       <text class="chart-axis" x={left} y={height - 6}>
         {clock(first).slice(0, last - first < 120000 ? 8 : 5)}
       </text>
-      <text
-        class="chart-axis"
-        x={(left + width - right) / 2}
-        y={height - 6}
-        text-anchor="middle"
-      >
+      <text class="chart-axis" x={(left + width - right) / 2} y={height - 6} text-anchor="middle">
         {clock((first + last) / 2).slice(0, last - first < 120000 ? 8 : 5)}
       </text>
       <text class="chart-axis" x={width - right} y={height - 6} text-anchor="end">

@@ -10,6 +10,7 @@ import (
 
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
+	"github.com/amirzre/loom/internal/metrics"
 )
 
 func TestOverviewRequiresAuthAndReturnsSafeAggregates(t *testing.T) {
@@ -89,5 +90,33 @@ func TestOnlyKnownApplicationPathsArePublic(t *testing.T) {
 		if recorder.Code != tc.status {
 			t.Errorf("%s %s=%d want %d", tc.method, tc.path, recorder.Code, tc.status)
 		}
+	}
+}
+
+func TestPublicAssetStatusIsInstrumented(t *testing.T) {
+	logger := logging.New(logging.Config{Level: "error"})
+	registry := metrics.New(logger)
+	static := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+
+	handler, err := New(Config{Dashboard: static, Metrics: registry}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest("GET", "/assets/missing.js", nil))
+	if recorder.Code != http.StatusNotFound {
+		t.Fatal(recorder.Code)
+	}
+
+	scrape := httptest.NewRecorder()
+	registry.Handler().ServeHTTP(scrape, httptest.NewRequest("GET", "/metrics", nil))
+	if !strings.Contains(
+		scrape.Body.String(),
+		`loom_admin_requests_total{method="GET",route="other",status="4xx"} 1`,
+	) {
+		t.Fatal("public asset error status not observed")
 	}
 }

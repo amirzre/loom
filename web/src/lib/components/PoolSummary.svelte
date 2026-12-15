@@ -20,12 +20,15 @@
 
   {#if pools.length}
     <div class="health-headline">
-      <strong class="mono">{healthyCount}<span> / {pools.length}</span></strong>
+      <strong class="mono">
+        {healthyCount}
+        <span>/ {pools.length}</span>
+      </strong>
       <span class="text-muted small">backends healthy</span>
     </div>
 
     <div class="pool-list">
-      {#each pools as pool}
+      {#each pools as pool (pool.name)}
         <a href="#/backends" class="pool-list-item">
           <span class="database-icon"><Database size={17} strokeWidth={1.5} /></span>
           <span class="pool-name">

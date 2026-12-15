@@ -85,7 +85,7 @@
       <p class="text-muted small">Where time was spent during this execution.</p>
 
       <div class="latency-bars">
-        {#each latencyRows as item}
+        {#each latencyRows as item (item.kind)}
           <div class="latency-row">
             <span>{item.label}</span>
             <strong class="mono">{duration(item.value)}</strong>

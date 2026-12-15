@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
 import { api, ApiClient, ApiError } from '../api/client';
-import type { Overview, Query, Sample } from '../api/types';
+import type { Overview, Sample } from '../api/types';
 
 /** How often the dashboard polls the admin API while visible. */
 const POLL_INTERVAL_MS = 2000;
@@ -11,7 +11,6 @@ const MAX_SAMPLES = 1800;
 /** Reactive view state rendered by the dashboard shell and routes. */
 export interface DashboardState {
   overview: Overview | null;
-  queries: Query[];
   samples: Sample[];
   status: 'loading' | 'connected' | 'reconnecting';
   updatedAt: number | null;
@@ -21,7 +20,6 @@ export interface DashboardState {
 function initialState(): DashboardState {
   return {
     overview: null,
-    queries: [],
     samples: [],
     status: 'loading',
     updatedAt: null,
@@ -58,10 +56,7 @@ export function createDashboardStore(client: ApiClient) {
 
     async function poll(): Promise<void> {
       try {
-        const [overview, queries] = await Promise.all([
-          client.overview(controller!.signal),
-          client.recent(controller!.signal),
-        ]);
+        const overview = await client.overview(controller!.signal);
         if (current !== generation) {
           return;
         }
@@ -76,7 +71,6 @@ export function createDashboardStore(client: ApiClient) {
 
         update((state) => ({
           overview,
-          queries,
           status: 'connected',
           updatedAt: now,
           error: null,

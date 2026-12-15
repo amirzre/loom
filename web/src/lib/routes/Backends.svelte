@@ -28,7 +28,7 @@
   </section>
 {:else}
   <div class="backend-grid">
-    {#each overview.pools as pool}
+    {#each overview.pools as pool (pool.name)}
       <section class="panel backend-card">
         <header class="panel-heading">
           <div class="backend-title">
@@ -47,7 +47,8 @@
         <div class="capacity-head">
           <span class="small text-muted">Pool utilization</span>
           <strong class="mono">
-            {pool.in_use}<span> / {pool.max_size}</span>
+            {pool.in_use}
+            <span>/ {pool.max_size}</span>
           </strong>
         </div>
 
@@ -66,10 +67,22 @@
         </div>
 
         <div class="pool-counters">
-          <div><span>In use</span><strong class="mono">{pool.in_use}</strong></div>
-          <div><span>Idle</span><strong class="mono">{pool.idle}</strong></div>
-          <div><span>Checking</span><strong class="mono">{pool.checking}</strong></div>
-          <div><span>Waiting</span><strong class="mono">{pool.waiters}</strong></div>
+          <div>
+            <span>In use</span>
+            <strong class="mono">{pool.in_use}</strong>
+          </div>
+          <div>
+            <span>Idle</span>
+            <strong class="mono">{pool.idle}</strong>
+          </div>
+          <div>
+            <span>Checking</span>
+            <strong class="mono">{pool.checking}</strong>
+          </div>
+          <div>
+            <span>Waiting</span>
+            <strong class="mono">{pool.waiters}</strong>
+          </div>
         </div>
 
         <dl class="detail-list backend-details">

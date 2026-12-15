@@ -8,6 +8,8 @@ import (
 
 // queryDTO is the JSON shape returned by the query history endpoints.
 type queryDTO struct {
+	// Sequence is set only on live stream frames for cursor deduplication.
+	Sequence    string               `json:"sequence,omitempty"`
 	CacheHit    bool                 `json:"cache_hit"`
 	CacheMiss   bool                 `json:"cache_miss"`
 	Timestamp   time.Time            `json:"timestamp"`

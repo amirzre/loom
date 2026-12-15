@@ -9,5 +9,5 @@
 </script>
 
 <code class="sql">
-  {#each tokens as token, i}<span class:keyword={i % 2 === 1}>{token}</span>{/each}
+  {#each tokens as token, i (i)}<span class:keyword={i % 2 === 1}>{token}</span>{/each}
 </code>

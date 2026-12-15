@@ -12,6 +12,9 @@
     />
   </svg>
   {#if !compact}
-    <span>loom<span class="brand-period">.</span></span>
+    <span>
+      loom
+      <span class="brand-period">.</span>
+    </span>
   {/if}
 </span>

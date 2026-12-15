@@ -3,10 +3,7 @@
 
   type BadgeKind = 'healthy' | 'slow' | 'anomalous' | 'error' | 'neutral' | 'cache';
 
-  let {
-    kind = 'neutral',
-    label,
-  }: { kind?: BadgeKind; label: string } = $props();
+  let { kind = 'neutral', label }: { kind?: BadgeKind; label: string } = $props();
 
   const icons = {
     healthy: CircleCheck,

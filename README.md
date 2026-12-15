@@ -12,4 +12,4 @@ Webhooks notify destinations about slow or anomalous queries, backend outages, a
 
 ## Embedded dashboard
 
-With the admin listener enabled, Loom serves a bundled dashboard at `/` showing query throughput, backend latency and pool health, plus recent query inspection. The dashboard talks only to the authenticated admin API, and the access token stays in browser memory.
+With the admin listener enabled, Loom serves a bundled dashboard at `/` showing query throughput, backend latency and pool health, plus recent query inspection. The dashboard talks only to the authenticated admin API, and the access token stays in browser memory. The Queries view streams new executions over an authenticated WebSocket with a bounded rolling buffer, pause/resume, and virtualized rows.

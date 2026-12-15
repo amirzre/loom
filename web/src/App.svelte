@@ -17,6 +17,7 @@
   } from '@lucide/svelte';
   import { api } from './lib/api/client';
   import { dashboard } from './lib/stores/dashboard';
+  import { liveQueries } from './lib/stores/liveQueries';
   import type { Query } from './lib/api/types';
   import Brand from './lib/components/Brand.svelte';
   import SignIn from './lib/components/SignIn.svelte';
@@ -41,9 +42,7 @@
   let helpDialog = $state<HTMLDialogElement>();
   let stop: (() => void) | undefined;
 
-  const currentLabel = $derived(
-    navigation.find((item) => item.id === route)?.label ?? 'Overview'
-  );
+  const currentLabel = $derived(navigation.find((item) => item.id === route)?.label ?? 'Overview');
 
   /** Update the active route from the URL hash and close any open drawer. */
   function changeRoute(): void {
@@ -59,6 +58,7 @@
     stop = undefined;
     api.clear();
     selected = null;
+    help = false;
     signedIn = false;
     notice = message;
   }
@@ -67,7 +67,13 @@
   function connect(): void {
     signedIn = true;
     notice = '';
-    stop = dashboard.start(() => signOut('Your session ended. Enter your token to reconnect.'));
+    const expired = () => signOut('Your session ended. Enter your token to reconnect.');
+    const stopOverview = dashboard.start(expired);
+    const stopQueries = liveQueries.start(expired);
+    stop = () => {
+      stopOverview();
+      stopQueries();
+    };
   }
 
   /** Flip the color scheme and remember the choice when storage is available. */
@@ -105,7 +111,9 @@
       window.location.hash = '/queries';
       route = 'queries';
       void tick().then(() =>
-        document.querySelector<HTMLInputElement>('[aria-label="Search query fingerprints"]')?.focus()
+        document
+          .querySelector<HTMLInputElement>('[aria-label="Search query fingerprints"]')
+          ?.focus()
       );
     }
 
@@ -184,7 +192,7 @@
       {/if}
 
       <nav>
-        {#each navigation as item}
+        {#each navigation as item (item.id)}
           <a
             href="#/{item.id}"
             aria-label={item.label}
@@ -295,18 +303,32 @@
         {/if}
 
         {#if route === 'queries'}
-          <Queries queries={$dashboard.queries} onSelect={(query) => (selected = query)} />
+          <Queries
+            queries={$liveQueries.queries}
+            status={$liveQueries.status}
+            dropped={$liveQueries.dropped}
+            notice={$liveQueries.notice}
+            onSelect={(query) => (selected = query)}
+          />
         {:else if route === 'backends'}
           <Backends overview={$dashboard.overview} />
         {:else}
-          <Overview state={$dashboard} onSelect={(query) => (selected = query)} />
+          <Overview
+            state={$dashboard}
+            queries={$liveQueries.queries}
+            queryStatus={$liveQueries.status}
+            onSelect={(query) => (selected = query)}
+          />
         {/if}
       </main>
 
       <footer class="app-footer">
         <span class="footer-brand">loom.</span>
         <span>One binary. Total database visibility.</span>
-        <span class="footer-shortcut">Press <kbd>?</kbd> for shortcuts</span>
+        <span class="footer-shortcut">
+          Press <kbd>?</kbd>
+          for shortcuts
+        </span>
       </footer>
     </div>
   </div>

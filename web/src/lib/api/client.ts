@@ -1,10 +1,13 @@
-import type { Overview, Query } from './types';
+import type { Overview } from './types';
 
 /** Request timeout applied to every admin API call. */
 const REQUEST_TIMEOUT_MS = 8000;
 
 /** Wire grammar shared with the server's Bearer token validation. */
-const TOKEN_PATTERN = /^[A-Za-z0-9._~+/\-]+={0,}$/;
+const TOKEN_PATTERN = /^[A-Za-z0-9._~+/-]+={0,}$/;
+
+/** Factory used to open the query WebSocket; injectable for tests. */
+export type SocketFactory = (url: string, protocols: string[]) => WebSocket;
 
 /** Safe error carrying only the HTTP status, never server-provided details. */
 export class ApiError extends Error {
@@ -26,7 +29,11 @@ export class ApiError extends Error {
 export class ApiClient {
   private token = '';
 
-  constructor(private readonly fetcher: typeof fetch = (...args) => fetch(...args)) {}
+  constructor(
+    private readonly fetcher: typeof fetch = (...args) => fetch(...args),
+    private readonly socketFactory: SocketFactory = (url, protocols) =>
+      new WebSocket(url, protocols)
+  ) {}
 
   /** Validates and stores a token, confirming it by loading the overview. */
   async signIn(token: string): Promise<Overview> {
@@ -69,9 +76,21 @@ export class ApiClient {
     return this.request<Overview>('/api/v1/overview', signal);
   }
 
-  /** Fetches the most recent bounded query history. */
-  recent(signal?: AbortSignal): Promise<Query[]> {
-    return this.request<Query[]>('/api/v1/queries/recent?limit=200', signal);
+  /**
+   * Opens the authenticated live query stream. Browsers cannot attach an
+   * Authorization header to WebSocket requests, so the token travels in a
+   * base64url subprotocol and never appears in the URL or storage.
+   */
+  openQueryStream(cursor: string, instance: string): WebSocket {
+    const url = new URL('/api/v1/ws/queries', window.location.href);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.searchParams.set('after', cursor);
+    if (instance) {
+      url.searchParams.set('instance', instance);
+    }
+
+    const credential = btoa(this.token).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return this.socketFactory(url.toString(), ['loom.queries.v1', `loom.bearer.${credential}`]);
   }
 }
 
