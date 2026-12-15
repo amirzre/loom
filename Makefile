@@ -1,4 +1,14 @@
-.PHONY: build test lint run vet
+.PHONY: build dashboard dashboard-check test lint run vet
+
+dashboard:
+	npm --prefix web ci
+	npm --prefix web run build
+
+dashboard-check:
+	npm --prefix web run lint
+	npm --prefix web run format:check
+	npm --prefix web run check
+	npm --prefix web test
 
 build:
 	go build -o bin/loom ./cmd/loom

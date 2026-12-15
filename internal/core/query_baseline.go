@@ -16,6 +16,8 @@ import (
 // Zero values select defaults in [NewQueryMonitor]. Validate requires explicit
 // values, so configuration loading should apply defaults before validating.
 type QueryMonitorConfig struct {
+	// Events receives slow/anomalous notifications; nil disables publication.
+	Events *EventBus
 	// SlowThreshold defaults to 1s and compares backend time only.
 	SlowThreshold time.Duration
 
@@ -145,6 +147,9 @@ type baseline struct {
 // QueryMonitor owns bounded rolling baselines and starts no goroutines.
 // Observe is concurrency-safe and performs no network I/O.
 type QueryMonitor struct {
+	// Lifetime counters read by Summary and written only by Observe.
+	slow, anomalous, failed, cacheHits atomic.Uint64
+
 	cfg     QueryMonitorConfig
 	history *queryHistory
 
@@ -236,7 +241,38 @@ func (m *QueryMonitor) Observe(q QueryRecord) QueryObservation {
 	}
 
 	o = m.retainObservation(o, q)
+	if o.Slow {
+		m.slow.Add(1)
+	}
+	if o.Anomalous {
+		m.anomalous.Add(1)
+	}
+	if o.Failed {
+		m.failed.Add(1)
+	}
+	if o.CacheHit {
+		m.cacheHits.Add(1)
+	}
 	m.history.add(o)
+
+	if o.Slow || o.Anomalous {
+		event := Event{
+			Fingerprint:     o.Fingerprint.Hash,
+			BackendDuration: o.BackendDuration,
+			QueueDuration:   o.QueueDuration,
+			ClientDuration:  o.ClientDuration,
+			Slow:            o.Slow,
+			Anomalous:       o.Anomalous,
+		}
+		if o.Slow {
+			event.Type = SlowQuery
+			m.cfg.Events.Publish(event)
+		}
+		if o.Anomalous {
+			event.Type = AnomalousQuery
+			m.cfg.Events.Publish(event)
+		}
+	}
 	return o
 }
 

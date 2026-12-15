@@ -21,6 +21,7 @@ const defaultPoolSize = 10
 // running process. It owns no goroutines and is only called from the main
 // goroutine, which also serialises graceful shutdown.
 type reloader struct {
+	events  *core.EventBus
 	path    string
 	logger  *slog.Logger
 	level   *logging.Level
@@ -86,6 +87,7 @@ func (r *reloader) Reload(ctx context.Context) error {
 	r.current = next
 	r.metrics.Counter("loom_config_reload_total").With("success").Add(1)
 	r.logger.Info("configuration reloaded", "changed", applied)
+	r.events.Publish(core.Event{Type: core.ConfigReloaded})
 	return nil
 }
 
@@ -181,6 +183,7 @@ func restartOnlyChanges(current, next *config.Config) []string {
 	changed("backends", !reflect.DeepEqual(current.Backends, next.Backends))
 	changed("admin", !reflect.DeepEqual(current.Admin, next.Admin))
 	changed("health", !reflect.DeepEqual(current.Health, next.Health))
+	changed("webhooks", !reflect.DeepEqual(current.Webhooks, next.Webhooks))
 	changed("cache", !reflect.DeepEqual(current.Cache, next.Cache))
 	changed("queries", !reflect.DeepEqual(current.Queries, next.Queries))
 	changed("log.format", effectiveFormat(current.Log.Format) != effectiveFormat(next.Log.Format))
@@ -225,7 +228,7 @@ func effectiveFormat(format string) string {
 // validation errors can contain expanded secrets, so the cause is never included.
 func safeReloadLoadError(err error) error {
 	known := []string{
-		"listen", "client_tls", "backend", "backends", "admin", "health", "cache",
+		"listen", "client_tls", "backend", "backends", "admin", "health", "cache", "webhooks",
 		"queries", "log.level", "log.format", "proxy", "pool", "routing",
 	}
 

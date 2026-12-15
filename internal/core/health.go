@@ -24,6 +24,8 @@ type HealthSnapshot struct {
 
 // HealthConfig bounds periodic probes and recovery hysteresis.
 type HealthConfig struct {
+	// Events receives healthy-to-unhealthy transitions; nil disables publication.
+	Events *EventBus
 	// Interval defaults to one second; valid range is 10ms through one minute.
 	Interval time.Duration
 	// Timeout defaults to 500ms and must be between 1ms and Interval.
@@ -195,6 +197,7 @@ func (h *HealthManager) check(ctx context.Context, target *routeTarget) {
 		h.log.Info("backend health recovered", "target", target.Name)
 	case was != state.Available:
 		h.log.Warn("backend health unavailable", "target", target.Name)
+		h.cfg.Events.Publish(Event{Type: BackendUnhealthy, Target: target.Name})
 	case err != nil && state.LastSuccess.IsZero():
 		h.log.Debug("backend startup probe failed", "target", target.Name)
 	}

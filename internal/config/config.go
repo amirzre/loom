@@ -214,6 +214,9 @@ func (a AdminConfig) LogValue() slog.Value {
 
 // Config is Loom's single source of truth for runtime configuration.
 type Config struct {
+	// Webhooks configures restart-only signed event delivery; empty endpoints
+	// disables it.
+	Webhooks WebhooksConfig `yaml:"webhooks"`
 	// Cache configures restart-only pooled query-result caching. Cached reads
 	// can be stale after writes until their TTL expires.
 	Cache CacheConfig `yaml:"cache"`
@@ -293,6 +296,7 @@ func LoadContext(ctx context.Context, path string) (*Config, error) {
 	dec.KnownFields(true)
 
 	cfg := Config{
+		Webhooks: defaultWebhooks(),
 		Cache: CacheConfig{
 			TTL:           Duration{time.Second},
 			MaxEntries:    1024,
@@ -362,6 +366,10 @@ func expandEnvVars(s string) (string, error) {
 // optional fields, when specified, hold valid values.
 func validate(cfg *Config) error {
 	var errs []string
+
+	if err := validateWebhooks(&cfg.Webhooks); err != nil {
+		return err
+	}
 
 	if err := validateBackendTLS(cfg.Backend); err != nil {
 		errs = append(errs, err.Error())

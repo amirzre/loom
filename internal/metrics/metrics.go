@@ -85,12 +85,12 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			labels: []string{"route", "method", "status"},
 			values: [][]string{
 				{
-					"/healthz", "/metrics", "/api/v1/status", "/api/v1/pools",
-					"/api/v1/queries/recent", "/api/v1/queries/slow",
-					"/api/v1/queries/anomalous", "other",
+					"/api/v1/ws/queries", "/api/v1/overview", "/healthz", "/metrics",
+					"/api/v1/status", "/api/v1/pools", "/api/v1/queries/recent",
+					"/api/v1/queries/slow", "/api/v1/queries/anomalous", "other",
 				},
 				{"GET", "other"},
-				{"2xx", "3xx", "4xx", "5xx"},
+				{"1xx", "2xx", "3xx", "4xx", "5xx"},
 			},
 		},
 		{
@@ -100,10 +100,38 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			values: [][]string{{"admin_api", "client"}},
 		},
 		{
+			name:   "loom_dashboard_stream_total",
+			help:   "Dashboard query stream admission and write failures.",
+			labels: []string{"result"},
+			values: [][]string{{"connected", "capacity", "error"}},
+		},
+		{
+			name: "loom_dashboard_stream_dropped_total",
+			help: "Per-reader query records missed due to bounded history overwrite.",
+		},
+		{
 			name:   "loom_client_connections_total",
 			help:   "Completed client connections by reason.",
 			labels: []string{"reason"},
 			values: [][]string{{"normal", "error", "timeout"}},
+		},
+		{
+			name:   "loom_webhook_deliveries_total",
+			help:   "Webhook delivery outcomes and scheduled retries.",
+			labels: []string{"event", "result"},
+			values: [][]string{
+				{"slow_query", "anomalous_query", "backend_unhealthy", "config_reloaded"},
+				{"success", "retry", "failed"},
+			},
+		},
+		{
+			name:   "loom_webhook_dropped_total",
+			help:   "Webhook notifications discarded per destination.",
+			labels: []string{"event", "reason"},
+			values: [][]string{
+				{"slow_query", "anomalous_query", "backend_unhealthy", "config_reloaded"},
+				{"overflow", "shutdown"},
+			},
 		},
 		{
 			name:   "loom_config_reload_total",
@@ -179,13 +207,21 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 
 	for _, d := range []definition{
 		{
+			name:   "loom_webhook_attempt_duration_seconds",
+			help:   "Webhook HTTP attempt duration including unsuccessful attempts.",
+			labels: []string{"event"},
+			values: [][]string{{
+				"slow_query", "anomalous_query", "backend_unhealthy", "config_reloaded",
+			}},
+		},
+		{
 			name:   "loom_admin_request_duration_seconds",
 			help:   "Admin HTTP request latency.",
 			labels: []string{"route"},
 			values: [][]string{{
-				"/healthz", "/metrics", "/api/v1/status", "/api/v1/pools",
-				"/api/v1/queries/recent", "/api/v1/queries/slow",
-				"/api/v1/queries/anomalous", "other",
+				"/api/v1/ws/queries", "/api/v1/overview", "/healthz", "/metrics",
+				"/api/v1/status", "/api/v1/pools", "/api/v1/queries/recent",
+				"/api/v1/queries/slow", "/api/v1/queries/anomalous", "other",
 			}},
 		},
 		{
@@ -238,6 +274,10 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 	}
 
 	for _, d := range []definition{
+		{
+			name: "loom_dashboard_stream_clients",
+			help: "Currently admitted dashboard query stream handlers.",
+		},
 		{
 			name: "loom_client_connections_active",
 			help: "Currently connected clients.",

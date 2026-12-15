@@ -5,6 +5,7 @@
 listen: "127.0.0.1:5433"
 
 # Authenticated read-only HTTP API used by the dashboard.
+# When enabled, this listener also serves the embedded dashboard at /.
 # TLS is required unless allow_insecure_local_http is set on a loopback address.
 admin:
   enabled: false
@@ -56,6 +57,20 @@ client_tls:
 # The same options work on each named backend. Omitting sslmode keeps the
 # legacy plaintext direct relay; pooled targets use libpq's prefer default.
 # A failed verification never downgrades to plaintext.
+
+# Optional signed event notifications. Empty endpoints (default) disables delivery.
+# All webhook settings require a restart.
+webhooks:
+  queue_size: 128
+  timeout: "2s"
+  max_attempts: 3
+  backoff: "100ms"
+  max_backoff: "2s"
+  endpoints: []
+  # - url: "https://events.example.com/loom"
+  #   secret_env: LOOM_WEBHOOK_SECRET # env var holding a 32+ byte HMAC key
+  #   events: [slow_query, anomalous_query, backend_unhealthy, config_reloaded]
+  #   allow_insecure_local_http: false # only for numeric loopback testing
 
 log:
   level: "info"    # debug | info | warn | error (SIGHUP-applicable; format requires restart)
