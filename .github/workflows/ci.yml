@@ -1,6 +1,9 @@
 name: CI
 
 on:
+  push:
+    branches:
+      - main
   pull_request:
     branches:
       - main
@@ -9,6 +12,7 @@ on:
       - synchronize
       - reopened
       - ready_for_review
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,30 +25,46 @@ jobs:
   dashboard:
     name: Dashboard
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
 
       - name: Install dashboard dependencies
         run: npm --prefix web ci
 
-      - name: Check and test dashboard
-        run: npm --prefix web run check && npm --prefix web test
+      - name: Lint dashboard
+        run: npm --prefix web run lint
 
-      - name: Verify embedded dashboard assets
-        run: npm --prefix web run build && git diff --exit-code -- internal/dashboard/dist
+      - name: Check dashboard formatting
+        run: npm --prefix web run format:check
+
+      - name: Type-check dashboard
+        run: npm --prefix web run check
+
+      - name: Test dashboard
+        run: npm --prefix web test
+
+      - name: Build and verify embedded dashboard assets
+        run: |
+          npm --prefix web run build
+          git diff --exit-code -- internal/dashboard/dist
 
   lint:
     name: Lint
     runs-on: ubuntu-latest
-    needs: dashboard
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         with:
@@ -59,7 +79,7 @@ jobs:
         run: go vet ./...
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v8
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
           args: --timeout=5m
@@ -67,9 +87,12 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: lint
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         with:
@@ -91,9 +114,12 @@ jobs:
   integration:
     name: Integration
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: test
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         with:
@@ -110,7 +136,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -126,6 +152,15 @@ jobs:
         env:
           LOOM_TEST_POSTGRES_DSN: postgres://loom:loom@127.0.0.1:5432/loomdev?sslmode=disable
         run: npm run test:e2e
+
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-test-results
+          path: web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Stop integration database
         if: always()

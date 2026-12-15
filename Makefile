@@ -5,6 +5,8 @@ dashboard:
 	npm --prefix web run build
 
 dashboard-check:
+	npm --prefix web run lint
+	npm --prefix web run format:check
 	npm --prefix web run check
 	npm --prefix web test
 
