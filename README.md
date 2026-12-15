@@ -5,3 +5,7 @@ Loom – A lightweight, transparent database proxy that weaves together connecti
 ## Optional result cache
 
 Result caching is off by default and requires an explicit table or pattern allowlist. It is TTL-based, **not** write-invalidated: an `UPDATE`, `INSERT`, or `DELETE` leaves cached reads in place until their insertion TTL expires or a capacity eviction removes them. Reads inside an open or failed transaction always use their pinned backend. See `config.example.yml` for the available settings.
+
+## Optional signed webhooks
+
+Webhooks notify destinations about slow or anomalous queries, backend outages, and accepted configuration reloads. Delivery uses bounded queues, capped retries with exponential backoff, and HMAC-SHA256 signatures (`X-Loom-Timestamp` + `.` + body). It is best-effort, disabled by default, and signing keys are read from environment variables by name.

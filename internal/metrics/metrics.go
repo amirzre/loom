@@ -106,6 +106,24 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			values: [][]string{{"normal", "error", "timeout"}},
 		},
 		{
+			name:   "loom_webhook_deliveries_total",
+			help:   "Webhook delivery outcomes and scheduled retries.",
+			labels: []string{"event", "result"},
+			values: [][]string{
+				{"slow_query", "anomalous_query", "backend_unhealthy", "config_reloaded"},
+				{"success", "retry", "failed"},
+			},
+		},
+		{
+			name:   "loom_webhook_dropped_total",
+			help:   "Webhook notifications discarded per destination.",
+			labels: []string{"event", "reason"},
+			values: [][]string{
+				{"slow_query", "anomalous_query", "backend_unhealthy", "config_reloaded"},
+				{"overflow", "shutdown"},
+			},
+		},
+		{
 			name:   "loom_config_reload_total",
 			help:   "Configuration reload attempts by result.",
 			labels: []string{"result"},
@@ -178,6 +196,14 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 	}
 
 	for _, d := range []definition{
+		{
+			name:   "loom_webhook_attempt_duration_seconds",
+			help:   "Webhook HTTP attempt duration including unsuccessful attempts.",
+			labels: []string{"event"},
+			values: [][]string{{
+				"slow_query", "anomalous_query", "backend_unhealthy", "config_reloaded",
+			}},
+		},
 		{
 			name:   "loom_admin_request_duration_seconds",
 			help:   "Admin HTTP request latency.",

@@ -17,6 +17,7 @@ import (
 	"github.com/amirzre/loom/internal/logging"
 	"github.com/amirzre/loom/internal/metrics"
 	"github.com/amirzre/loom/internal/postgres"
+	"github.com/amirzre/loom/internal/webhook"
 )
 
 // version is the build version string. Override at build time:
@@ -99,6 +100,25 @@ func cmdRun(args []string) int {
 	if registryErr != nil {
 		logger.Error("metrics target configuration invalid")
 		return 1
+	}
+
+	var events *core.EventBus
+	if len(cfg.Webhooks.Endpoints) > 0 {
+		events = core.NewEventBus(registry)
+		dispatcher, deliveryErr := webhook.Start(
+			context.Background(), events, cfg.Webhooks.Delivery(), registry, logger,
+		)
+		if deliveryErr != nil {
+			logger.Error("webhook initialization failed", "err", deliveryErr)
+			return 1
+		}
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := dispatcher.Close(ctx); err != nil {
+				logger.Warn("webhook shutdown timed out")
+			}
+		}()
 	}
 
 	primaryBackend := cfg.PrimaryBackend()
@@ -285,6 +305,7 @@ func cmdRun(args []string) int {
 		manager, healthErr := core.NewHealthManager(
 			healthRouter,
 			core.HealthConfig{
+				Events:            events,
 				Interval:          cfg.Health.Interval.Duration,
 				Timeout:           cfg.Health.Timeout.Duration,
 				RecoverySuccesses: cfg.Health.RecoverySuccesses,
@@ -309,8 +330,10 @@ func cmdRun(args []string) int {
 	}
 
 	configReloader := newReloader(*configPath, logger, logLevel, poolsByName, router, registry, cfg)
+	configReloader.events = events
 
 	monitor, err := core.NewQueryMonitor(core.QueryMonitorConfig{
+		Events:            events,
 		Metrics:           registry,
 		HistorySize:       cfg.Queries.HistorySize,
 		CaptureParameters: cfg.Queries.CaptureParameters,

@@ -344,3 +344,52 @@ func TestReloadCacheRequiresRestart(t *testing.T) {
 		t.Fatalf("cache change accepted: %v", err)
 	}
 }
+
+func TestReloadPublishesAcceptedEventsAndRejectsWebhookChanges(t *testing.T) {
+	f := newReloadFixture(t, "info", 2)
+
+	bus := core.NewEventBus(nil)
+	subscription, err := bus.Subscribe([]core.EventType{core.ConfigReloaded}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer subscription.Close()
+	f.reloader.events = bus
+
+	writeReloadConfig(t, f.path, "debug", 3, false, false)
+	if err := f.reloader.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(subscription.Events()) != 1 {
+		t.Fatal("accepted reload did not publish an event")
+	}
+	<-subscription.Events()
+
+	file, err := os.OpenFile(f.path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := file.WriteString("webhooks:\n  queue_size: 1\n")
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		t.Fatal(writeErr, closeErr)
+	}
+
+	if err := f.reloader.Reload(context.Background()); err == nil || !strings.Contains(err.Error(), "webhooks") {
+		t.Fatalf("restart-only change accepted: %v", err)
+	}
+	if len(subscription.Events()) != 0 {
+		t.Fatal("rejected reload emitted a success event")
+	}
+
+	//nolint:gosec // test-owned temporary path
+	if err := os.WriteFile(f.path, []byte("[broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.reloader.Reload(context.Background()); err == nil {
+		t.Fatal("invalid YAML accepted")
+	}
+	if len(subscription.Events()) != 0 {
+		t.Fatal("invalid reload emitted a success event")
+	}
+}

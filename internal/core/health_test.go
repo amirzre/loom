@@ -221,3 +221,53 @@ func TestHealthCloseCancelsAndJoins(t *testing.T) {
 		t.Fatal("closed manager restarted")
 	}
 }
+
+func TestHealthPublishesOnlyOutageEvents(t *testing.T) {
+	bus := NewEventBus(nil)
+	subscription, err := bus.Subscribe([]EventType{BackendUnhealthy}, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer subscription.Close()
+
+	state := &probeState{}
+	pool := probePool(t, state)
+	router, err := NewRouter(RouterConfig{Targets: []Target{
+		{Name: "main", Role: Primary, Pool: pool},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	manager, err := NewHealthManager(router, HealthConfig{
+		Events:            bus,
+		RecoverySuccesses: 1,
+	}, lifecycleLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	manager.check(context.Background(), router.targets[0])
+	if len(subscription.Events()) != 0 {
+		t.Fatal("healthy probe emitted an outage")
+	}
+
+	state.fail.Store(true)
+	manager.check(context.Background(), router.targets[0])
+	manager.check(context.Background(), router.targets[0])
+	if len(subscription.Events()) != 1 {
+		t.Fatal("repeated failures emitted multiple outages")
+	}
+
+	if event := <-subscription.Events(); event.Target != "main" || event.Type != BackendUnhealthy {
+		t.Fatalf("wrong outage event: %+v", event)
+	}
+
+	state.fail.Store(false)
+	manager.check(context.Background(), router.targets[0])
+	state.fail.Store(true)
+	manager.check(context.Background(), router.targets[0])
+	if len(subscription.Events()) != 1 {
+		t.Fatal("a new outage was not emitted")
+	}
+}

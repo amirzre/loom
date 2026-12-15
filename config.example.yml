@@ -57,6 +57,20 @@ client_tls:
 # legacy plaintext direct relay; pooled targets use libpq's prefer default.
 # A failed verification never downgrades to plaintext.
 
+# Optional signed event notifications. Empty endpoints (default) disables delivery.
+# All webhook settings require a restart.
+webhooks:
+  queue_size: 128
+  timeout: "2s"
+  max_attempts: 3
+  backoff: "100ms"
+  max_backoff: "2s"
+  endpoints: []
+  # - url: "https://events.example.com/loom"
+  #   secret_env: LOOM_WEBHOOK_SECRET # env var holding a 32+ byte HMAC key
+  #   events: [slow_query, anomalous_query, backend_unhealthy, config_reloaded]
+  #   allow_insecure_local_http: false # only for numeric loopback testing
+
 log:
   level: "info"    # debug | info | warn | error (SIGHUP-applicable; format requires restart)
   format: "text"   # json | text

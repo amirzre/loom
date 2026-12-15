@@ -16,6 +16,8 @@ import (
 // Zero values select defaults in [NewQueryMonitor]. Validate requires explicit
 // values, so configuration loading should apply defaults before validating.
 type QueryMonitorConfig struct {
+	// Events receives slow/anomalous notifications; nil disables publication.
+	Events *EventBus
 	// SlowThreshold defaults to 1s and compares backend time only.
 	SlowThreshold time.Duration
 
@@ -237,6 +239,25 @@ func (m *QueryMonitor) Observe(q QueryRecord) QueryObservation {
 
 	o = m.retainObservation(o, q)
 	m.history.add(o)
+
+	if o.Slow || o.Anomalous {
+		event := Event{
+			Fingerprint:     o.Fingerprint.Hash,
+			BackendDuration: o.BackendDuration,
+			QueueDuration:   o.QueueDuration,
+			ClientDuration:  o.ClientDuration,
+			Slow:            o.Slow,
+			Anomalous:       o.Anomalous,
+		}
+		if o.Slow {
+			event.Type = SlowQuery
+			m.cfg.Events.Publish(event)
+		}
+		if o.Anomalous {
+			event.Type = AnomalousQuery
+			m.cfg.Events.Publish(event)
+		}
+	}
 	return o
 }
 
