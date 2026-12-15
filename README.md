@@ -9,3 +9,7 @@ Result caching is off by default and requires an explicit table or pattern allow
 ## Optional signed webhooks
 
 Webhooks notify destinations about slow or anomalous queries, backend outages, and accepted configuration reloads. Delivery uses bounded queues, capped retries with exponential backoff, and HMAC-SHA256 signatures (`X-Loom-Timestamp` + `.` + body). It is best-effort, disabled by default, and signing keys are read from environment variables by name.
+
+## Embedded dashboard
+
+With the admin listener enabled, Loom serves a bundled dashboard at `/` showing query throughput, backend latency and pool health, plus recent query inspection. The dashboard talks only to the authenticated admin API, and the access token stays in browser memory.

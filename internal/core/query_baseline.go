@@ -147,6 +147,9 @@ type baseline struct {
 // QueryMonitor owns bounded rolling baselines and starts no goroutines.
 // Observe is concurrency-safe and performs no network I/O.
 type QueryMonitor struct {
+	// Lifetime counters read by Summary and written only by Observe.
+	slow, anomalous, failed, cacheHits atomic.Uint64
+
 	cfg     QueryMonitorConfig
 	history *queryHistory
 
@@ -238,6 +241,18 @@ func (m *QueryMonitor) Observe(q QueryRecord) QueryObservation {
 	}
 
 	o = m.retainObservation(o, q)
+	if o.Slow {
+		m.slow.Add(1)
+	}
+	if o.Anomalous {
+		m.anomalous.Add(1)
+	}
+	if o.Failed {
+		m.failed.Add(1)
+	}
+	if o.CacheHit {
+		m.cacheHits.Add(1)
+	}
 	m.history.add(o)
 
 	if o.Slow || o.Anomalous {

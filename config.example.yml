@@ -5,6 +5,7 @@
 listen: "127.0.0.1:5433"
 
 # Authenticated read-only HTTP API used by the dashboard.
+# When enabled, this listener also serves the embedded dashboard at /.
 # TLS is required unless allow_insecure_local_http is set on a loopback address.
 admin:
   enabled: false

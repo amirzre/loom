@@ -14,6 +14,7 @@ import (
 	"github.com/amirzre/loom/internal/auth"
 	"github.com/amirzre/loom/internal/config"
 	"github.com/amirzre/loom/internal/core"
+	"github.com/amirzre/loom/internal/dashboard"
 	"github.com/amirzre/loom/internal/logging"
 	"github.com/amirzre/loom/internal/metrics"
 	"github.com/amirzre/loom/internal/postgres"
@@ -373,6 +374,7 @@ func cmdRun(args []string) int {
 		}
 
 		handler, err := api.New(api.Config{
+			Dashboard:      dashboard.Handler(),
 			Version:        version,
 			Server:         srv,
 			Pool:           pool,

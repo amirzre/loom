@@ -85,7 +85,7 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			labels: []string{"route", "method", "status"},
 			values: [][]string{
 				{
-					"/healthz", "/metrics", "/api/v1/status", "/api/v1/pools",
+					"/api/v1/overview", "/healthz", "/metrics", "/api/v1/status", "/api/v1/pools",
 					"/api/v1/queries/recent", "/api/v1/queries/slow",
 					"/api/v1/queries/anomalous", "other",
 				},
@@ -209,7 +209,7 @@ func newRegistry(log *slog.Logger, names []string) *Registry {
 			help:   "Admin HTTP request latency.",
 			labels: []string{"route"},
 			values: [][]string{{
-				"/healthz", "/metrics", "/api/v1/status", "/api/v1/pools",
+				"/api/v1/overview", "/healthz", "/metrics", "/api/v1/status", "/api/v1/pools",
 				"/api/v1/queries/recent", "/api/v1/queries/slow",
 				"/api/v1/queries/anomalous", "other",
 			}},

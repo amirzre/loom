@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -32,6 +33,9 @@ type Authenticator interface {
 
 // Config injects the observation sources used by the read-only endpoints.
 type Config struct {
+	// Dashboard serves the public dashboard shell. Data routes stay authenticated.
+	Dashboard http.Handler
+
 	// Version is the build version returned by the status endpoint.
 	Version string
 
@@ -66,6 +70,7 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 		cfg.Metrics = core.NoopMetrics{}
 	}
 
+	instance := rand.Text()
 	e := echo.NewWithConfig(echo.Config{
 		Logger:           log,
 		HTTPErrorHandler: handleError,
@@ -93,31 +98,11 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 	})
 
 	e.GET("/api/v1/pools", func(c *echo.Context) error {
-		type poolDTO struct {
-			core.PoolSnapshot
-			Role core.Role `json:"role"`
-			core.HealthSnapshot
-		}
+		return c.JSON(http.StatusOK, poolSnapshots(cfg))
+	})
 
-		rows := []poolDTO{}
-
-		if cfg.Router != nil {
-			for _, target := range cfg.Router.Targets() {
-				rows = append(rows, poolDTO{
-					PoolSnapshot:   target.Pool.Snapshot(),
-					Role:           target.Role,
-					HealthSnapshot: cfg.Router.Health(target.Name),
-				})
-			}
-		} else if cfg.Pool != nil {
-			rows = append(rows, poolDTO{
-				PoolSnapshot:   cfg.Pool.Snapshot(),
-				Role:           core.Primary,
-				HealthSnapshot: core.HealthSnapshot{Available: true},
-			})
-		}
-
-		return c.JSON(http.StatusOK, rows)
+	e.GET("/api/v1/overview", func(c *echo.Context) error {
+		return c.JSON(http.StatusOK, overview(c.Request().Context(), cfg, instance))
 	})
 
 	for _, kind := range []string{"recent", "slow", "anomalous"} {
@@ -147,6 +132,14 @@ func New(cfg Config, log *slog.Logger) (http.Handler, error) {
 		}()
 
 		w.Header().Set("Cache-Control", "no-store")
+
+		if cfg.Dashboard != nil &&
+			(r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+			publicAsset(r.URL.EscapedPath()) {
+			recorder := &statusWriter{ResponseWriter: w, status: &status}
+			cfg.Dashboard.ServeHTTP(recorder, r)
+			return
+		}
 
 		if r.Method != http.MethodGet || r.URL.EscapedPath() != "/healthz" {
 			if err := authenticate(cfg.Auth, r); err != nil {
@@ -187,7 +180,8 @@ func (w *statusWriter) WriteHeader(code int) {
 
 func boundedRoute(path string) string {
 	switch path {
-	case "/healthz",
+	case "/api/v1/overview",
+		"/healthz",
 		"/metrics",
 		"/api/v1/status",
 		"/api/v1/pools",
@@ -197,6 +191,14 @@ func boundedRoute(path string) string {
 		return path
 	}
 	return "other"
+}
+
+// publicAsset reports whether a request path belongs to the public dashboard
+// shell rather than an authenticated data endpoint.
+func publicAsset(path string) bool {
+	return path == "/" ||
+		path == "/favicon.svg" ||
+		strings.HasPrefix(path, "/assets/")
 }
 
 var errMissingCredentials = errors.New("missing credentials")
