@@ -1,0 +1,15 @@
+.git
+.github
+bin
+web
+test
+assets
+deploy
+docs
+*.md
+.env
+.env.*
+*.env
+config.yaml
+*.pem
+*.key

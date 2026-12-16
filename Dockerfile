@@ -1,0 +1,25 @@
+# Build a static Loom binary with the embedded dashboard.
+ARG GO_IMAGE=golang:1.27-alpine
+FROM ${GO_IMAGE} AS build
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd ./cmd
+COPY internal ./internal
+
+ARG VERSION=dev
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
+    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/loom ./cmd/loom
+
+# Minimal runtime image: no shell, package manager, compiler, source or secrets.
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/loom /loom
+USER 65532:65532
+EXPOSE 5433
+ENTRYPOINT ["/loom"]
+CMD ["run", "-config", "/etc/loom/config.yaml"]
