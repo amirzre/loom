@@ -43,6 +43,16 @@ func NewWithLevel(cfg Config) (*slog.Logger, *Level) {
 	return newWithWriter(cfg, os.Stdout)
 }
 
+// NewWithWriter constructs a logger writing to w instead of stdout, so CLI
+// reports can have a clean output stream. It panics for nil w or invalid levels.
+func NewWithWriter(cfg Config, w io.Writer) *slog.Logger {
+	if w == nil {
+		panic("logging: writer is required")
+	}
+	logger, _ := newWithWriter(cfg, w)
+	return logger
+}
+
 // newWithWriter is the shared constructor; tests supply their own writer.
 func newWithWriter(cfg Config, w io.Writer) (*slog.Logger, *Level) {
 	level := &Level{}

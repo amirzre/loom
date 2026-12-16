@@ -17,3 +17,7 @@ Webhooks notify destinations about slow or anomalous queries, backend outages, a
 ## Embedded dashboard
 
 With the admin listener enabled, Loom serves a bundled dashboard at `/` showing query throughput, backend latency and pool health, plus recent query inspection. The dashboard talks only to the authenticated admin API, and the access token stays in browser memory. The Queries view streams new executions over an authenticated WebSocket with a bounded rolling buffer, pause/resume, and virtualized rows.
+
+## Benchmarking
+
+The native `loom bench` command compares direct PostgreSQL and through-Loom latency and throughput with bounded concurrent workers. Credentials are read from an environment variable such as `LOOM_BENCH_DSN`; run `loom bench -help` for all flags and defaults.

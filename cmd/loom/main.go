@@ -50,6 +50,8 @@ func run(args []string) int {
 	case "version":
 		fmt.Printf("loom %s\n", version)
 		return 0
+	case "bench":
+		return cmdBench(args[1:])
 	case "run":
 		return cmdRun(args[1:])
 	case "validate-config":
@@ -547,6 +549,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, `Usage: loom <subcommand> [flags]
 
 Subcommands:
+  bench            -target <host:port>  Measure direct/PostgreSQL or Loom latency
   run              -config <path>   Start the proxy
   validate-config  -config <path>   Validate config file and exit
   hash-admin-token                  Read one token from stdin; write bcrypt hash
