@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/loom-logo.svg" alt="Loom" width="280" />
+</p>
+
 # loom
 
 Loom – A lightweight, transparent database proxy that weaves together connection pooling, query observability, read/write splitting, and caching into a single secure binary.

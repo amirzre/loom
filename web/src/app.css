@@ -168,16 +168,41 @@ main:focus {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -1px;
 }
-.brand svg {
-  color: hsl(var(--accent));
+
+.brand-icon {
+  display: none;
+  width: 28px;
+  height: 28px;
 }
-.brand-period {
-  color: hsl(var(--accent));
+
+.brand.compact .brand-icon {
+  display: block;
+}
+
+.brand-wordmark {
+  display: none;
+  width: auto;
+  height: 26px;
+}
+
+:root:not([data-theme='light']) .brand:not(.compact) .brand-wordmark.brand-on-dark {
+  display: block;
+}
+
+:root[data-theme='light'] .brand:not(.compact) .brand-wordmark.brand-on-light {
+  display: block;
+}
+
+@media (max-width: 768px) {
+  :root:not([data-theme='light']) .brand:not(.compact) .brand-wordmark.brand-on-dark,
+  :root[data-theme='light'] .brand:not(.compact) .brand-wordmark.brand-on-light {
+    display: none;
+  }
+
+  .brand:not(.compact) .brand-icon {
+    display: block;
+  }
 }
 .icon-button {
   display: inline-flex;

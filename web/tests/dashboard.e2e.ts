@@ -63,6 +63,12 @@ test('real Loom dashboard: auth, empty state, live data, inspection, themes and 
   await page.getByLabel('Admin access token', { exact: true }).fill(token);
   await page.getByRole('button', { name: 'Open dashboard' }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.locator('.app-shell .brand-wordmark.brand-on-dark')).toBeVisible();
+  expect(
+    await page
+      .locator('.app-shell .brand-wordmark.brand-on-dark')
+      .evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)
+  ).toBe(true);
   await expect(page.getByText('Ready when your queries are')).toBeVisible();
   expect(
     await page.evaluate(
@@ -137,6 +143,7 @@ test('real Loom dashboard: auth, empty state, live data, inspection, themes and 
 
   await page.getByRole('button', { name: 'Switch to light theme' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('.app-shell .brand-wordmark.brand-on-light')).toBeVisible();
   const light = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
     .analyze();
