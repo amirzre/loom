@@ -169,3 +169,28 @@ jobs:
       - name: Stop integration database
         if: always()
         run: docker compose down -v
+
+  compatibility:
+    name: PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['14', '15', '16', '17', '18', '19']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Validate compatibility runner
+        run: sh .github/scripts/test-compat_test.sh
+
+      - name: Verify actual version and core scenarios
+        run: sh .github/scripts/test-compat.sh '${{ matrix.postgres }}'
