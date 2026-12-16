@@ -352,7 +352,7 @@ func TestBackendTLSMaterialFrozenAtDialerConstruction(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "startup-ca.pem")
-	if err := os.WriteFile(path, ca, 0o600); err != nil {
+	if err := os.WriteFile(path, ca, 0o600); err != nil { //nolint:gosec // test-owned temporary CA path
 		t.Fatal(err)
 	}
 
