@@ -64,7 +64,7 @@ func startCompatibilityRoutingProxy(t *testing.T) (string, <-chan core.QueryReco
 	primaryDSN := hardeningDSN(t)
 	replicaDSN := os.Getenv("LOOM_TEST_REPLICA_DSN")
 	if replicaDSN == "" {
-		t.Fatal("compatibility routing requires LOOM_TEST_REPLICA_DSN")
+		t.Skip("set LOOM_TEST_REPLICA_DSN to run the routing compatibility scenario")
 	}
 
 	logger := logging.NewWithWriter(logging.Config{Level: "error"}, os.Stderr)
@@ -234,7 +234,10 @@ func TestCompatibilityCoreScenarios(t *testing.T) {
 	t.Run("bounded_pool_load", TestPoolBoundUnderConcurrentLoad)
 
 	if os.Getenv("LOOM_TEST_REPLICA_DSN") == "" {
-		t.Fatal("compatibility routing requires LOOM_TEST_REPLICA_DSN")
+		t.Run("routing_and_pinning", func(t *testing.T) {
+			t.Skip("set LOOM_TEST_REPLICA_DSN to run the routing compatibility scenario")
+		})
+	} else {
+		t.Run("routing_and_pinning", TestCompatibilityRoutingAcrossDistinctEndpoints)
 	}
-	t.Run("routing_and_pinning", TestCompatibilityRoutingAcrossDistinctEndpoints)
 }
