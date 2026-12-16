@@ -34,6 +34,24 @@ async function execute(sql: string, count = 1): Promise<void> {
   }
 }
 
+test('sign-in page fits without scrolling on desktop and mobile', async ({ page }) => {
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 390, height: 844 },
+    { width: 360, height: 640 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Connect to Loom' })).toBeVisible();
+    const fits = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <= window.innerWidth &&
+        document.documentElement.scrollHeight <= window.innerHeight
+    );
+    expect(fits).toBe(true);
+  }
+});
+
 test('real Loom dashboard: auth, empty state, live data, inspection, themes and mobile', async ({
   page,
 }) => {
@@ -63,6 +81,12 @@ test('real Loom dashboard: auth, empty state, live data, inspection, themes and 
   await page.getByLabel('Admin access token', { exact: true }).fill(token);
   await page.getByRole('button', { name: 'Open dashboard' }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.locator('.app-shell .brand-wordmark.brand-on-dark')).toBeVisible();
+  expect(
+    await page
+      .locator('.app-shell .brand-wordmark.brand-on-dark')
+      .evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)
+  ).toBe(true);
   await expect(page.getByText('Ready when your queries are')).toBeVisible();
   expect(
     await page.evaluate(
@@ -137,6 +161,7 @@ test('real Loom dashboard: auth, empty state, live data, inspection, themes and 
 
   await page.getByRole('button', { name: 'Switch to light theme' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('.app-shell .brand-wordmark.brand-on-light')).toBeVisible();
   const light = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
     .analyze();

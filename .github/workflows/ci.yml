@@ -129,9 +129,13 @@ jobs:
       - name: Start isolated integration database
         run: docker compose up -d --wait postgres
 
+      - name: Build race-instrumented Loom for process tests
+        run: go build -race -o /tmp/loom-ci-chaos ./cmd/loom
+
       - name: PostgreSQL integration tests
         env:
           LOOM_TEST_POSTGRES_DSN: postgres://loom:loom@127.0.0.1:5432/loomdev?sslmode=disable
+          LOOM_TEST_BINARY: /tmp/loom-ci-chaos
         run: go test -race -tags=integration -timeout 2m ./test/integration
 
       - uses: actions/setup-node@v7
@@ -165,3 +169,28 @@ jobs:
       - name: Stop integration database
         if: always()
         run: docker compose down -v
+
+  compatibility:
+    name: PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['14', '15', '16', '17', '18', '19']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Validate compatibility runner
+        run: sh .github/scripts/test-compat_test.sh
+
+      - name: Verify actual version and core scenarios
+        run: sh .github/scripts/test-compat.sh '${{ matrix.postgres }}'

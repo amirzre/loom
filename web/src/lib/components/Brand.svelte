@@ -1,20 +1,14 @@
 <script lang="ts">
+  import logoOnDark from '../../assets/loom-logo-light.svg';
+  import logoOnLight from '../../assets/loom-logo-dark.svg';
+
   let { compact = false }: { compact?: boolean } = $props();
 </script>
 
-<span class="brand" class:compact>
-  <svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <path
-      d="M7 5v22h18M13 5v16h12M19 5v10h6"
-      stroke="currentColor"
-      stroke-width="3"
-      stroke-linecap="square"
-    />
-  </svg>
+<span class="brand" class:compact role="img" aria-label="Loom">
+  <img class="brand-icon" src="/favicon.svg" alt="" />
   {#if !compact}
-    <span>
-      loom
-      <span class="brand-period">.</span>
-    </span>
+    <img class="brand-wordmark brand-on-dark" src={logoOnDark} alt="" />
+    <img class="brand-wordmark brand-on-light" src={logoOnLight} alt="" />
   {/if}
 </span>

@@ -168,16 +168,41 @@ main:focus {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -1px;
 }
-.brand svg {
-  color: hsl(var(--accent));
+
+.brand-icon {
+  display: none;
+  width: 28px;
+  height: 28px;
 }
-.brand-period {
-  color: hsl(var(--accent));
+
+.brand.compact .brand-icon {
+  display: block;
+}
+
+.brand-wordmark {
+  display: none;
+  width: auto;
+  height: 26px;
+}
+
+:root:not([data-theme='light']) .brand:not(.compact) .brand-wordmark.brand-on-dark {
+  display: block;
+}
+
+:root[data-theme='light'] .brand:not(.compact) .brand-wordmark.brand-on-light {
+  display: block;
+}
+
+@media (max-width: 768px) {
+  :root:not([data-theme='light']) .brand:not(.compact) .brand-wordmark.brand-on-dark,
+  :root[data-theme='light'] .brand:not(.compact) .brand-wordmark.brand-on-light {
+    display: none;
+  }
+
+  .brand:not(.compact) .brand-icon {
+    display: block;
+  }
 }
 .icon-button {
   display: inline-flex;
@@ -1400,7 +1425,7 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 32px 48px;
+  padding: clamp(14px, 4vh, 32px) clamp(24px, 4vw, 48px);
 }
 .sign-in-top .eyebrow {
   letter-spacing: 2px;
@@ -1410,9 +1435,9 @@ dialog::backdrop {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 400px;
   align-items: center;
-  gap: 64px;
+  gap: clamp(24px, 5vw, 64px);
   width: min(100%, 1100px);
-  padding: 64px 32px;
+  padding: clamp(16px, 4vh, 64px) 32px;
   margin: 0 auto;
 }
 .connection-label {
@@ -1422,7 +1447,7 @@ dialog::backdrop {
   color: hsl(var(--text-secondary));
   font-size: 12px;
   letter-spacing: 1.6px;
-  margin-bottom: 24px;
+  margin-bottom: clamp(12px, 2.4vh, 24px);
 }
 .sign-in-intro h1 {
   font-size: 48px;
@@ -1433,7 +1458,7 @@ dialog::backdrop {
 .sign-in-intro > p {
   color: hsl(var(--text-tertiary));
   max-width: 400px;
-  margin-top: 24px;
+  margin-top: clamp(12px, 2.4vh, 24px);
   font-size: 14px;
   line-height: 1.8;
 }
@@ -1441,7 +1466,7 @@ dialog::backdrop {
   display: flex;
   flex-wrap: wrap;
   gap: 24px;
-  margin-top: 32px;
+  margin-top: clamp(12px, 3vh, 32px);
   font-size: 12px;
   color: hsl(var(--text-secondary));
 }
@@ -1454,7 +1479,7 @@ dialog::backdrop {
   color: hsl(var(--accent));
 }
 .sign-in-card {
-  padding: 32px;
+  padding: clamp(20px, 3.2vh, 32px);
   border: 1px solid hsl(var(--border-hairline));
   border-radius: 12px;
   background: hsl(var(--surface-1));
@@ -1463,12 +1488,12 @@ dialog::backdrop {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: clamp(36px, 4.4vh, 44px);
+  height: clamp(36px, 4.4vh, 44px);
   border: 1px solid hsl(var(--border-hairline));
   border-radius: 8px;
   color: hsl(var(--accent));
-  margin-bottom: 24px;
+  margin-bottom: clamp(12px, 2.4vh, 24px);
   background: hsl(var(--surface-2));
 }
 .sign-in-card h2 {
@@ -1482,7 +1507,7 @@ dialog::backdrop {
   margin-top: 8px;
 }
 .sign-in-card form {
-  margin-top: 32px;
+  margin-top: clamp(16px, 3.2vh, 32px);
 }
 .sign-in-card label {
   font-size: 12px;
@@ -1558,7 +1583,7 @@ dialog::backdrop {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 24px 48px;
+  padding: clamp(12px, 2.4vh, 24px) clamp(24px, 4vw, 48px);
   color: hsl(var(--text-tertiary));
   font-size: 12px;
 }
@@ -1801,8 +1826,8 @@ dialog::backdrop {
   .sign-in-main {
     display: flex;
     flex-direction: column;
-    padding: 32px 24px;
-    gap: 32px;
+    padding: clamp(12px, 3vh, 32px) 24px;
+    gap: clamp(12px, 3vh, 32px);
   }
   .sign-in-intro {
     width: 100%;
@@ -1826,21 +1851,64 @@ dialog::backdrop {
   .sign-in-card {
     width: 100%;
     max-width: 400px;
-    padding: 24px;
+    padding: clamp(16px, 3vh, 24px);
   }
   .sign-in-top {
-    padding: 24px;
+    padding: clamp(10px, 2.4vh, 24px) 24px;
   }
   .sign-in-top .eyebrow {
     display: none;
   }
   .sign-in-footer {
-    padding: 24px;
-    gap: 16px;
+    padding: clamp(10px, 2.4vh, 24px);
+    gap: clamp(8px, 2vh, 16px);
     flex-wrap: wrap;
   }
   .drawer-inner {
     padding: 24px;
+  }
+}
+@media (max-width: 768px) and (max-height: 760px) {
+  .sign-in-intro {
+    display: none;
+  }
+}
+@media (max-height: 760px) {
+  .sign-in-top {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .sign-in-main {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+
+  .sign-in-footer {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .sign-in-card {
+    padding: 20px;
+  }
+
+  .sign-in-key {
+    width: 38px;
+    height: 38px;
+    margin-bottom: 12px;
+  }
+
+  .sign-in-card form {
+    margin-top: 18px;
+  }
+
+  .sign-in-intro h1 {
+    font-size: clamp(30px, 6vh, 40px);
+  }
+
+  .sign-in-intro > p {
+    margin-top: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

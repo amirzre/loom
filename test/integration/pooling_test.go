@@ -39,7 +39,7 @@ func startProxyWithDialTimeout(t *testing.T, max int, idle, dialTimeout time.Dur
 
 	logger := logging.New(logging.Config{Level: "error"})
 
-	pool := core.NewPool(postgres.NewDialer(dsn, net.JoinHostPort(parsed.Host, fmt.Sprint(parsed.Port)), 0), core.PoolConfig{MaxSize: max, MaxWait: 10 * time.Second}, logger)
+	pool := core.NewPool(postgres.NewDialer(dsn, net.JoinHostPort(parsed.Host, fmt.Sprint(parsed.Port)), 0), core.PoolConfig{MaxSize: max, MaxWait: 10 * time.Second, OperationTimeout: dialTimeout}, logger)
 
 	adapter := postgres.NewAdapter(postgres.AdapterConfig{Pool: pool, AllowUnauthenticatedClients: true, User: parsed.User, Database: parsed.Database, DialTimeout: dialTimeout, Session: core.SessionConfig{IdleInTransactionTimeout: idle}}, logger)
 
@@ -97,12 +97,42 @@ func client(t *testing.T, dsn string) *pgx.Conn {
 }
 
 func TestPoolBoundUnderConcurrentLoad(t *testing.T) {
+	// Other fixtures can be disconnecting concurrently at PostgreSQL even after
+	// their local sockets close. Count only this test's tagged backend cohort.
+	rawDSN := os.Getenv("LOOM_TEST_POSTGRES_DSN")
+	if rawDSN == "" {
+		t.Skip("set LOOM_TEST_POSTGRES_DSN")
+	}
+
+	applicationName := fmt.Sprintf("loom_pool_bound_%d", time.Now().UnixNano())
+	parsed, parseErr := url.Parse(rawDSN)
+	if parseErr == nil && (parsed.Scheme == "postgres" || parsed.Scheme == "postgresql") {
+		query := parsed.Query()
+		query.Set("application_name", applicationName)
+		parsed.RawQuery = query.Encode()
+		rawDSN = parsed.String()
+	} else {
+		rawDSN += " application_name=" + applicationName
+	}
+	t.Setenv("LOOM_TEST_POSTGRES_DSN", rawDSN)
+
 	proxy, dsn := startProxy(t, 2, 0)
 	monitor := client(t, dsn)
 
+	// Complete startup before loading the pool: client count must not equal
+	// backend count.
 	clients := make([]*pgx.Conn, 5)
 	for i := range clients {
 		clients[i] = client(t, proxy)
+	}
+	for _, conn := range clients {
+		var name string
+		if err := conn.QueryRow(
+			context.Background(),
+			"SHOW application_name",
+		).Scan(&name); err != nil || name != applicationName {
+			t.Fatalf("backend cohort tag was not retained: %v", err)
+		}
 	}
 
 	var wg sync.WaitGroup
@@ -120,14 +150,22 @@ func TestPoolBoundUnderConcurrentLoad(t *testing.T) {
 		}(c)
 	}
 	close(start)
+	defer wg.Wait() // Join clients before test cleanup, including assertion failures.
 
 	done := make(chan struct{})
-
 	go func() { wg.Wait(); close(done) }()
 
 	for {
 		var count int
-		if err := monitor.QueryRow(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND backend_type='client backend' AND pid<>pg_backend_pid()").Scan(&count); err != nil {
+		// Include idle pooled connections, excluding unrelated fixture sessions and
+		// this monitor, which uses the same startup application_name.
+		if err := monitor.QueryRow(
+			context.Background(),
+			"SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "+
+				"AND backend_type='client backend' AND application_name=$1 "+
+				"AND pid<>pg_backend_pid()",
+			applicationName,
+		).Scan(&count); err != nil {
 			t.Fatal(err)
 		}
 		if count > 2 {
@@ -153,7 +191,7 @@ finished:
 }
 
 func TestConcurrentStartupUsesPoolWaitLimit(t *testing.T) {
-	proxy, _ := startProxyWithDialTimeout(t, 1, 0, 100*time.Millisecond)
+	proxy, _ := startProxyWithDialTimeout(t, 1, 0, time.Second)
 	first := client(t, proxy)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -173,7 +211,7 @@ func TestConcurrentStartupUsesPoolWaitLimit(t *testing.T) {
 		done <- err
 	}()
 
-	time.Sleep(250 * time.Millisecond)
+	time.Sleep(1250 * time.Millisecond)
 	var early error
 	returned := false
 

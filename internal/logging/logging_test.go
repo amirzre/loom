@@ -79,3 +79,13 @@ func TestSecretNotLeakedInLog(t *testing.T) {
 		t.Errorf("log output does not contain [REDACTED]; output: %s", output)
 	}
 }
+
+func TestNewWithWriterRoutesStructuredLogs(t *testing.T) {
+	var out bytes.Buffer
+	logger := logging.NewWithWriter(logging.Config{}, &out)
+	logger.Info("bench lifecycle", "password", logging.Secret("private-secret"))
+	if !strings.Contains(out.String(), "bench lifecycle") ||
+		strings.Contains(out.String(), "private-secret") {
+		t.Fatal("writer lost log or redaction")
+	}
+}
