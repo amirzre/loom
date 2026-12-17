@@ -1,64 +1,101 @@
 # Contributing to Loom
 
-Thank you for your interest in contributing. This guide covers the basics for
-getting up and running and the conventions the project expects you to follow.
+Thanks for helping improve Loom. This guide covers local setup, the checks CI
+expects, and the conventions used in this repository.
 
-## Prerequisites
+## Tools and local development
 
-- **Go 1.25+** — the version declared in `go.mod`. Install from https://go.dev/dl/.
-- **Docker** (with Compose v2) — used to spin up the local PostgreSQL instance
-  and, for later phases, additional services. Install from https://docs.docker.com/get-docker/.
-- **golangci-lint** (optional, but required for `make lint`).
+Use Go 1.25+ (see `go.mod`), Docker with Compose, and golangci-lint 2.15.0 for
+CI parity. Dashboard work also needs Node 24 (see `web/.nvmrc`) and npm. Go-only
+builds reuse the tracked embedded assets; changing `web/` requires rebuilding
+and committing `internal/dashboard/dist`.
 
-## Running locally
+Start the disposable PostgreSQL instance, then build and test:
 
-Start the dev database:
-
-```bash
-docker compose up -d postgres
-```
-
-Then run Loom:
-
-```bash
-make run
-```
-
-This executes `go run ./cmd/loom run -config config.example.yaml`. Copy
-`config.example.yaml` to `config.yaml` and adjust as needed; supply secrets
-via environment variables.
-
-## Running tests
-
-```bash
+```sh
+docker compose up -d --wait postgres
+make build
 make test
-```
-
-This runs `go test -race ./...`. The `-race` flag is non-negotiable — every
-test run must pass the race detector. Integration tests that need a live
-database are gated behind a build tag or a `-short` skip; run them with the
-`docker compose up -d postgres` service active.
-
-## Running lint
-
-```bash
+make vet
 make lint
 ```
 
-This invokes `golangci-lint run ./...` with the settings in `.golangci.yml`.
-Fix all reported issues before submitting a PR — CI enforces the same check.
+`make test` runs `go test -race ./...`. Protocol, pooling, and routing changes
+always run under race detection. Network and protocol tests use real PostgreSQL
+when appropriate rather than mocking pgx internals. Production logging goes
+through `internal/logging`, and secret-bearing types redact themselves
+structurally.
 
-## Commit message format
+The README quickstart shows a full proxy run with explicit environment
+credentials and a real query.
 
-Every commit must be tagged with the roadmap task it belongs to:
+## Integration tests
 
+Build a race-instrumented binary for the process tests and point the suite at
+the dev database:
+
+```sh
+go build -race -o /tmp/loom-chaos ./cmd/loom
+
+LOOM_TEST_POSTGRES_DSN='postgres://loom:loom@127.0.0.1:5432/loomdev?sslmode=disable' \
+LOOM_TEST_BINARY=/tmp/loom-chaos \
+go test -race -count=1 -tags integration -timeout 2m ./test/integration/
 ```
-type: short imperative summary (≤72 chars total)
 
-Body explaining why, not just what (1–5 sentences).
+Optional scenarios use extra fixtures:
 
-Edge cases covered: <list from the task's roadmap entry, or "none — trivial">
-Manual test: <one line confirming the task's documented manual test was run>
+- `LOOM_TEST_REPLICA_DSN` for routing across an independent read-only endpoint.
+- `LOOM_TEST_TLS_POSTGRES_DSN` for backend TLS tests.
+
+Missing fixture variables produce explicit skips; a skipped run is not full
+acceptance. CI supplies the fixtures through
+`.github/workflows/ci.yml`, including the PostgreSQL 14–19 compatibility matrix
+run with `.github/scripts/test-compat.sh <major>`.
+
+Also lint the integration-tagged files:
+
+```sh
+golangci-lint run --build-tags=integration ./...
 ```
 
-`type` is one of: `feat`, `fix`, `test`, `refactor`, `docs`, `chore`.
+## Dashboard verification
+
+```sh
+npm --prefix web ci
+make dashboard-check
+npm --prefix web run build
+git diff --exit-code -- internal/dashboard/dist
+```
+
+For browser acceptance, set `LOOM_TEST_POSTGRES_DSN`, install the Playwright
+Chromium runtime, and run `npm --prefix web run test:e2e`.
+
+## Packaging and releases
+
+The root `Dockerfile` builds a static binary and packages it into a scratch,
+non-root image with a healthcheck that runs `loom readiness`. GoReleaser builds
+Linux and macOS archives for amd64 and arm64; see `.goreleaser.yaml`.
+
+```sh
+docker build -t loom:local .
+goreleaser check
+goreleaser release --snapshot --clean --skip=publish
+```
+
+Do not publish a release or push a tag without maintainer intent.
+
+## Commit conventions
+
+Keep the subject under roughly 72 characters using a Conventional Commit type:
+
+```text
+type: short imperative summary
+
+Explain why the change exists (1-5 sentences).
+
+Manual test: what you actually exercised and observed
+```
+
+Use `feat`, `fix`, `test`, `refactor`, `docs`, or `chore`. Keep each commit
+focused on one change, run `gofmt`, `go vet`, `golangci-lint`, and the relevant
+tests before committing, and describe only manual checks that were really run.
