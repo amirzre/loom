@@ -12,6 +12,11 @@ on:
       - synchronize
       - reopened
       - ready_for_review
+  merge_group:
+    types:
+      - checks_requested
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -201,3 +206,69 @@ jobs:
 
       - name: Verify actual version and core scenarios
         run: sh .github/scripts/test-compat.sh '${{ matrix.postgres }}'
+
+  macos:
+    name: Native macOS
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs: test
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test with race detector
+        run: go test -race ./...
+
+      - name: Build and report version
+        run: |
+          go build -trimpath -o bin/loom ./cmd/loom
+          ./bin/loom version
+
+  windows:
+    name: Native Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs: test
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build and report version
+        run: |
+          go build -trimpath -o bin/loom.exe ./cmd/loom
+          .\bin\loom.exe version
+
+  checks:
+    name: Required checks
+    if: always()
+    needs:
+      - dashboard
+      - lint
+      - test
+      - integration
+      - compatibility
+      - macos
+      - windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every preceding job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null

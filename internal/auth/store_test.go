@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/amirzre/loom/internal/api"
@@ -74,6 +75,14 @@ func TestCredentialFileBounds(t *testing.T) {
 	}
 	if err := os.WriteFile(path, hash, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	// Go's Windows mode bits do not express an ACL privacy guarantee. The
+	// loader must fail closed there; use an environment hash instead.
+	if runtime.GOOS == "windows" {
+		if _, err := LoadFile(path); err == nil {
+			t.Fatal("Windows credential file accepted without an ACL contract")
+		}
+		return
 	}
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
