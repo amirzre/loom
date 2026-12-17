@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -20,9 +21,6 @@ import (
 	"github.com/amirzre/loom/internal/postgres"
 	"github.com/amirzre/loom/internal/webhook"
 )
-
-// version is the build version string. Override at build time:
-var version = "dev"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -48,7 +46,15 @@ func run(args []string) int {
 		return 0
 
 	case "version":
-		fmt.Printf("loom %s\n", version)
+		if err := writeVersion(
+			os.Stdout,
+			currentBuildIdentity(),
+			runtime.Version(),
+			runtime.GOOS+"/"+runtime.GOARCH,
+		); err != nil {
+			fmt.Fprintln(os.Stderr, "loom: version output failed")
+			return 1
+		}
 		return 0
 	case "readiness":
 		return cmdReadiness(args[1:])
@@ -82,6 +88,8 @@ func cmdRun(args []string) int {
 		fs.Usage()
 		return 1
 	}
+
+	build := currentBuildIdentity()
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
@@ -379,7 +387,7 @@ func cmdRun(args []string) int {
 
 		handler, err := api.New(api.Config{
 			Dashboard:      dashboard.Handler(),
-			Version:        version,
+			Version:        build.Version,
 			Server:         srv,
 			Pool:           pool,
 			Router:         healthRouter,
@@ -423,7 +431,9 @@ func cmdRun(args []string) int {
 	}
 
 	logger.Info("loom starting",
-		"version", version,
+		"version", build.Version,
+		"commit", build.Commit,
+		"build_date", build.Date,
 		"listen", cfg.Listen,
 		"backend", backendAddr,
 	)

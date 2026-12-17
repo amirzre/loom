@@ -10,10 +10,14 @@ COPY cmd ./cmd
 COPY internal ./internal
 
 ARG VERSION=dev
+ARG COMMIT=
+ARG DATE=
 ARG TARGETOS
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
-    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/loom ./cmd/loom
+    go build -trimpath \
+        -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
+        -o /out/loom ./cmd/loom
 
 # Minimal runtime image: no shell, package manager, compiler, source or secrets.
 FROM scratch
