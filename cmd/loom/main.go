@@ -50,6 +50,8 @@ func run(args []string) int {
 	case "version":
 		fmt.Printf("loom %s\n", version)
 		return 0
+	case "readiness":
+		return cmdReadiness(args[1:])
 	case "bench":
 		return cmdBench(args[1:])
 	case "run":
@@ -83,7 +85,7 @@ func cmdRun(args []string) int {
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "loom: %v\n", err)
+		fmt.Fprintf(os.Stderr, "loom: %v\n", safeConfigLoadError(err))
 		return 1
 	}
 
@@ -536,7 +538,7 @@ func cmdValidateConfig(args []string) int {
 	}
 
 	if _, err := config.Load(*configPath); err != nil {
-		fmt.Fprintf(os.Stderr, "loom: config invalid: %v\n", err)
+		fmt.Fprintf(os.Stderr, "loom: config invalid: %v\n", safeConfigLoadError(err))
 		return 1
 	}
 
@@ -549,6 +551,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, `Usage: loom <subcommand> [flags]
 
 Subcommands:
+  readiness        -config <path>   Authenticate and SELECT 1 on the primary
   bench            -target <host:port>  Measure direct/PostgreSQL or Loom latency
   run              -config <path>   Start the proxy
   validate-config  -config <path>   Validate config file and exit

@@ -21,5 +21,7 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 COPY --from=build /out/loom /loom
 USER 65532:65532
 EXPOSE 5433
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["/loom", "readiness", "-config", "/etc/loom/config.yaml", "-timeout", "2s"]
 ENTRYPOINT ["/loom"]
 CMD ["run", "-config", "/etc/loom/config.yaml"]
