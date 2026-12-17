@@ -84,6 +84,14 @@ Optional cached reads can remain stale after successful writes until insertion T
 
 Pooling currently requires an explicit SQL client-auth opt-out and one fixed DSN identity; use it only in isolated development. Admin API authentication protects admin data, not SQL clients. Default direct mode relays PostgreSQL authentication. Pooled CancelRequest is unsupported, and session settings or prepared SQL objects do not generally survive an autocommit lease. Read-only replica fixtures simulate routing; they are not streaming replication or a failover implementation.
 
+## Releases
+
+Tagged versions are published to GitHub Releases by GoReleaser. Pushing a
+`vMAJOR.MINOR.PATCH` tag builds Linux, macOS and Windows archives for amd64 and
+arm64, adds SHA256 checksums, generates release notes from commits since the
+previous tag, and stamps the version, commit and build date into the binary.
+The Git tag is the version source; there is no version constant to edit.
+
 ## Contributing
 
 See `CONTRIBUTING.md` for local development, test, lint, dashboard, and packaging workflows.

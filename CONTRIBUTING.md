@@ -78,20 +78,28 @@ Chromium runtime, and run `npm --prefix web run test:e2e`.
 
 The root `Dockerfile` builds a static binary and packages it into a scratch,
 non-root image with a healthcheck that runs `loom readiness`. GoReleaser builds
-Linux and macOS archives for amd64 and arm64; see `.goreleaser.yaml`.
+Linux, macOS and Windows archives for amd64 and arm64; see `.goreleaser.yaml`.
 
 ```sh
 docker build -t loom:local .
-sh .github/scripts/check-release_test.sh
-python3 .github/scripts/test-release-notes.py
 goreleaser check
 goreleaser release --snapshot --clean --skip=publish --parallelism=1
 ```
 
-Pushing a `v*` tag starts the release workflow: CI runs all checks, verifies the
-tag is strict SemVer on an `origin/main` commit matching the checkout, then
-publishes Linux/macOS/Windows amd64/arm64 archives with checksums and grouped
-release notes. Do not publish a release or push a tag without maintainer intent.
+Releases are tag-driven. After changes are merged to `main` and CI is green, a
+maintainer tags the release and pushes the tag:
+
+```sh
+git switch main
+git pull --ff-only origin main
+git tag -a v0.1.0 -m "Loom v0.1.0"
+git push origin v0.1.0
+```
+
+GoReleaser derives the version from the tag, stamps it into the binaries,
+generates release notes from commits since the previous version tag, and
+publishes the archives and checksums to GitHub Releases. Do not publish a release
+or push a tag without maintainer intent.
 
 ## Commit conventions
 
