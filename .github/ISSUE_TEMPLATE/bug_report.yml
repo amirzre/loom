@@ -1,0 +1,64 @@
+name: Bug report
+description: Report incorrect behavior, a crash or a reproducible failure.
+title: 'bug: '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Loom. Use a disposable database for reproductions.
+        Remove passwords, tokens, signing keys, raw query parameters and private data
+        from everything you submit. For suspected vulnerabilities, follow SECURITY.md
+        instead of posting exploit details publicly.
+  - type: textarea
+    id: version
+    attributes:
+      label: Loom version
+      description: Paste loom version output, or identify the source commit.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and CPU
+      placeholder: 'Linux amd64, macOS arm64, or Windows amd64; include OS version'
+    validations:
+      required: true
+  - type: input
+    id: postgres
+    attributes:
+      label: PostgreSQL version
+      description: Actual server major/patch if known; mention whether direct or pooled mode is used.
+      placeholder: 'PostgreSQL 18.x, direct mode'
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest sequence and safe SQL example that demonstrates the problem.
+      placeholder: |
+        1. Start Loom with ...
+        2. Connect using ...
+        3. Execute ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include error codes and whether connections recover, hang or disconnect.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted configuration and diagnostics
+      description: Optional minimal config/logs. Show environment-variable names, never their secret values. Exclude sensitive SQL/data.
+      render: text

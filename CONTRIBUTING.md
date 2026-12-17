@@ -3,6 +3,10 @@
 Thanks for helping improve Loom. This guide covers local setup, the checks CI
 expects, and the conventions used in this repository.
 
+Report suspected vulnerabilities through [SECURITY.md](SECURITY.md), not a public
+reproduction with credentials or exploit details. Issue forms and the pull request
+template ask for concrete behavior and the validation you actually performed.
+
 ## Tools and local development
 
 Use Go 1.25+ (see `go.mod`), Docker with Compose, and golangci-lint 2.15.0 for
