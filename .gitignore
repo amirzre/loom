@@ -34,6 +34,12 @@ go.work.sum
 # Binary app
 bin/
 
+# GoReleaser artifacts
+dist/
+
+# Operator-owned local configuration
+/config.yaml
+
 # Dashboard build artifacts
 web/node_modules/
 web/test-results/

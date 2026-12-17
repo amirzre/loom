@@ -23,7 +23,7 @@ lint:
 	golangci-lint run ./...
 
 run:
-	go run ./cmd/loom run -config config.example.yaml
+	go run ./cmd/loom run -config config.example.yml
 
 vet:
 	go vet ./...

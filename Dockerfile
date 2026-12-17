@@ -10,10 +10,14 @@ COPY cmd ./cmd
 COPY internal ./internal
 
 ARG VERSION=dev
+ARG COMMIT=
+ARG DATE=
 ARG TARGETOS
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
-    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/loom ./cmd/loom
+    go build -trimpath \
+        -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
+        -o /out/loom ./cmd/loom
 
 # Minimal runtime image: no shell, package manager, compiler, source or secrets.
 FROM scratch
@@ -21,5 +25,7 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 COPY --from=build /out/loom /loom
 USER 65532:65532
 EXPOSE 5433
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["/loom", "readiness", "-config", "/etc/loom/config.yaml", "-timeout", "2s"]
 ENTRYPOINT ["/loom"]
 CMD ["run", "-config", "/etc/loom/config.yaml"]

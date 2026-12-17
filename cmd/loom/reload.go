@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/amirzre/loom/internal/config"
 	"github.com/amirzre/loom/internal/core"
 	"github.com/amirzre/loom/internal/logging"
@@ -224,12 +226,46 @@ func effectiveFormat(format string) string {
 	return strings.ToLower(format)
 }
 
-// safeReloadLoadError rebuilds the diagnostic from static field names. YAML and
-// validation errors can contain expanded secrets, so the cause is never included.
+// safeReloadLoadError prefixes the shared configuration diagnostic for the
+// reload path.
 func safeReloadLoadError(err error) error {
+	return fmt.Errorf("reload: %w", safeConfigLoadError(err))
+}
+
+// safeConfigLoadError rebuilds a configuration diagnostic from static field
+// names and a trusted parser line number. YAML and validation errors can
+// contain expanded secrets, so arbitrary causes are never rendered.
+func safeConfigLoadError(err error) error {
+	suffix := ""
+
+	var parserError *yaml.TypeError
+	if errors.As(err, &parserError) {
+		for _, message := range parserError.Errors {
+			var line int
+			if _, scanErr := fmt.Sscanf(message, "line %d:", &line); scanErr == nil && line > 0 {
+				suffix = fmt.Sprintf("; line %d", line)
+				break
+			}
+		}
+	} else {
+		// Syntax errors are leaf parser errors. Inspect only their trusted
+		// leading prefix, never arbitrary substrings of expanded values or
+		// wrapper paths.
+		leaf := err
+		for errors.Unwrap(leaf) != nil {
+			leaf = errors.Unwrap(leaf)
+		}
+
+		var line int
+		if _, scanErr := fmt.Sscanf(leaf.Error(), "yaml: line %d:", &line); scanErr == nil && line > 0 {
+			suffix = fmt.Sprintf("; line %d", line)
+		}
+	}
+
 	known := []string{
 		"listen", "client_tls", "backend", "backends", "admin", "health", "cache", "webhooks",
-		"queries", "log.level", "log.format", "proxy", "pool", "routing",
+		"queries", "log.level", "log.format", "proxy", "pool", "metrics", "pprof", "tracing",
+		"routing",
 	}
 
 	fields := make([]string, 0, len(known))
@@ -241,12 +277,14 @@ func safeReloadLoadError(err error) error {
 
 	if len(fields) > 0 {
 		return fmt.Errorf(
-			"reload: cannot read or validate configuration; check fields: %s",
+			"config: cannot read or validate configuration; check fields: %s%s",
 			strings.Join(fields, ", "),
+			suffix,
 		)
 	}
 	return fmt.Errorf(
-		"reload: cannot read or validate configuration; " +
-			"check regular file, YAML syntax, field types and environment references",
+		"config: cannot read or validate configuration; "+
+			"check regular file, YAML syntax, field types and environment references%s",
+		suffix,
 	)
 }

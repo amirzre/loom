@@ -1,0 +1,27 @@
+name: Feature request
+description: Propose an improvement grounded in a concrete use case.
+title: 'feat: '
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe who encounters it and the current limitation. Avoid sharing private database data.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired behavior
+      description: Explain what using the feature should look like and how you would know it works.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or current workaround
+  - type: textarea
+    id: context
+    attributes:
+      label: Constraints and context
+      description: Optional PostgreSQL/OS versions, operational constraints or related issues. Consider effects on correctness, latency and the single-binary experience.
