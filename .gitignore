@@ -34,6 +34,9 @@ go.work.sum
 # Binary app
 bin/
 
+# GoReleaser artifacts
+dist/
+
 # Dashboard build artifacts
 web/node_modules/
 web/test-results/
