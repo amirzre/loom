@@ -74,6 +74,9 @@ func (w *wirePool) serve(conn net.Conn) {
 				return
 
 			case "SELECT disconnect":
+				// Give the failure a measurable duration on platforms with coarse
+				// monotonic clock resolution, such as Windows.
+				time.Sleep(20 * time.Millisecond)
 				return
 
 			case "SELECT delayed; SELECT fast":
@@ -93,6 +96,8 @@ func (w *wirePool) serve(conn net.Conn) {
 			case ";":
 			case "FAIL":
 				state = 'E'
+				// Keep the error-observation timing test measurable on coarse clocks.
+				time.Sleep(20 * time.Millisecond)
 				be.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: "22012", Message: "division by zero"})
 			default:
 				be.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("value"), DataTypeOID: 25}}})

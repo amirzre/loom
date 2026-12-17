@@ -179,7 +179,8 @@ func TestPoolTimeoutStillProducesQueryTiming(t *testing.T) {
 	if qr.Err == nil ||
 		qr.QueueDuration < 900*time.Millisecond ||
 		qr.BackendDuration != 0 ||
-		qr.ClientDuration <= 0 {
+		qr.ClientDuration < 0 ||
+		qr.Duration < qr.QueueDuration {
 		t.Fatalf("timeout timing: %+v", qr)
 	}
 }
