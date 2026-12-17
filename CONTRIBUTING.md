@@ -78,11 +78,16 @@ Linux and macOS archives for amd64 and arm64; see `.goreleaser.yaml`.
 
 ```sh
 docker build -t loom:local .
+sh .github/scripts/check-release_test.sh
+python3 .github/scripts/test-release-notes.py
 goreleaser check
-goreleaser release --snapshot --clean --skip=publish
+goreleaser release --snapshot --clean --skip=publish --parallelism=1
 ```
 
-Do not publish a release or push a tag without maintainer intent.
+Pushing a `v*` tag starts the release workflow: CI runs all checks, verifies the
+tag is strict SemVer on an `origin/main` commit matching the checkout, then
+publishes Linux/macOS/Windows amd64/arm64 archives with checksums and grouped
+release notes. Do not publish a release or push a tag without maintainer intent.
 
 ## Commit conventions
 

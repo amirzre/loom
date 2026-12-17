@@ -11,6 +11,7 @@ builds:
     goos:
       - linux
       - darwin
+      - windows
     goarch:
       - amd64
       - arm64
@@ -25,6 +26,10 @@ archives:
       - loom
     formats:
       - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
     name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
     files:
       - LICENSE
@@ -34,12 +39,46 @@ archives:
 
 checksum:
   name_template: checksums.txt
+  algorithm: sha256
 
 changelog:
+  use: git
   sort: asc
+  groups:
+    - title: Breaking changes
+      regexp: '^(\[[^]]+\] )?[^:]+!:'
+      order: 0
+    - title: Features
+      regexp: '^(\[[^]]+\] )?feat(\([^)]*\))?!?:'
+      order: 1
+    - title: Fixes
+      regexp: '^(\[[^]]+\] )?fix(\([^)]*\))?!?:'
+      order: 2
+    - title: Documentation
+      regexp: '^(\[[^]]+\] )?docs(\([^)]*\))?!?:'
+      order: 3
+    - title: Tests
+      regexp: '^(\[[^]]+\] )?test(\([^)]*\))?!?:'
+      order: 4
+    - title: Maintenance
+      regexp: '^(\[[^]]+\] )?(chore|ci|build|refactor|perf)(\([^)]*\))?!?:'
+      order: 5
+    - title: Other changes
+      order: 99
+  filters:
+    exclude:
+      - '^Merge pull request'
+      - '^Merge branch'
 
 release:
-  github:
-    owner: amirzre
-    name: loom
-  draft: true
+  # Repository is derived from origin in the checkout, never a hard-coded owner.
+  draft: false
+  prerelease: auto
+  name_template: 'Loom {{ .Tag }}'
+  header: |
+    Download the archive for your OS/CPU and verify it against checksums.txt.
+    The dashboard is embedded; Go, Node, Docker and collectors are not runtime requirements.
+  footer: |
+    Quickstart and configuration: https://github.com/amirzre/loom/blob/{{ .Tag }}/README.md
+    Consistency and deployment limits: https://github.com/amirzre/loom/blob/{{ .Tag }}/README.md#consistency-and-deployment-limits
+    Binaries are unsigned; macOS builds are not notarized.
