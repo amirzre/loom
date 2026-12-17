@@ -1,0 +1,2 @@
+# Generated JS can contain significant whitespace inside compiler string literals.
+internal/dashboard/dist/** -whitespace linguist-generated=true
