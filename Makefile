@@ -1,4 +1,4 @@
-.PHONY: build dashboard dashboard-check test lint run vet
+.PHONY: build dashboard dashboard-check test docs docs-build lint run vet
 
 dashboard:
 	npm --prefix web ci
@@ -15,6 +15,12 @@ build:
 
 test:
 	go test -race ./...
+
+docs:
+	npm --prefix site run docs:dev
+
+docs-build:
+	npm --prefix site run docs:build
 
 test-integration:
 	go test -tags=integration -race -count=1 ./test/integration/...

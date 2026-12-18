@@ -11,6 +11,8 @@ single secure binary.
 Applications keep their existing PostgreSQL driver and point their connection URL
 at Loom. No application code changes are required.
 
+**Documentation:** https://amirzre.github.io/loom/
+
 ## What you can do
 
 | Capability | What it provides |
