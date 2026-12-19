@@ -63,6 +63,19 @@ Also lint the integration-tagged files:
 golangci-lint run --build-tags=integration ./...
 ```
 
+## Documentation
+
+Read the published [documentation](https://amirzre.github.io/loom/), which is
+built from the VitePress project in `site/`:
+
+```sh
+make docs
+make docs-build
+```
+
+Use `npm --prefix site run docs:preview` to preview a production build locally.
+The site is served under the `/loom/` base path to match GitHub Pages.
+
 ## Dashboard verification
 
 ```sh

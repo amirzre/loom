@@ -35,7 +35,7 @@
             <span class="database-icon"><Database size={20} /></span>
             <div>
               <h2>{pool.name}</h2>
-              <span class="small text-muted">PostgreSQL · {pool.role}</span>
+              <span class="small text-muted">Database · {pool.role}</span>
             </div>
           </div>
           <Badge

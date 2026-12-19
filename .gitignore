@@ -31,11 +31,16 @@ go.work.sum
 .idea/
 .vscode/
 
+# Documentation site build artifacts
+site/node_modules/
+site/.vitepress/cache/
+site/.vitepress/dist/
+
 # Binary app
 bin/
 
 # GoReleaser artifacts
-dist/
+/dist/
 
 # Operator-owned local configuration
 /config.yaml

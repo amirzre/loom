@@ -178,7 +178,7 @@
         {#if !collapsed}
           <span>
             <strong>Current instance</strong>
-            <small>PostgreSQL proxy</small>
+            <small>Database proxy</small>
           </span>
           <span
             class="status-dot {$dashboard.overview?.running ? 'healthy' : 'warning'}"
