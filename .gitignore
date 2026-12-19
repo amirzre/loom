@@ -40,7 +40,7 @@ site/.vitepress/dist/
 bin/
 
 # GoReleaser artifacts
-dist/
+/dist/
 
 # Operator-owned local configuration
 /config.yaml

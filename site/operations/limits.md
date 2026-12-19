@@ -10,7 +10,8 @@ these limits before enabling optional features.
 
 ## SQL authentication and pooling
 
-- Default **direct mode** relays PostgreSQL authentication to the backend.
+- Default **direct mode** relays database authentication to the backend
+  (PostgreSQL authentication for the current adapter).
 - **Pooled mode** currently requires `pool.allow_unauthenticated_clients: true`
   and one fixed database identity from the DSN. Loom does not authenticate
   individual SQL clients in pooled mode.
@@ -76,12 +77,15 @@ Use short TTLs and allowlists for data where bounded staleness is acceptable.
 - No Kubernetes manifests or orchestration controllers are part of the binary.
 - Windows configuration reload requires a restart.
 
-## PostgreSQL compatibility
+## Database compatibility
 
-CI verifies core proxy, pooling, transaction pinning, bounded pool load, and
-routing scenarios across PostgreSQL 15–19, with PostgreSQL 14 included as legacy
-evidence. Unsupported newer protocol capabilities are detected rather than
+Loom currently ships with a PostgreSQL adapter. CI verifies core proxy, pooling,
+transaction pinning, bounded pool load, and routing scenarios across PostgreSQL
+15–19, with PostgreSQL 14 included as legacy evidence. Unsupported newer protocol capabilities are detected rather than
 assumed from version numbers where applicable.
+
+The core proxy remains engine-agnostic, so additional database adapters such as
+MySQL and Redis can be added later without changing the core interfaces.
 
 ## Security limits
 

@@ -26,7 +26,7 @@ const rows = [
           <svg viewBox="0 0 40 12" class="hv-arrow">
             <path d="M2 6h30M27 2l5 4-5 4" />
           </svg>
-          <span class="hv-node">postgresql</span>
+          <span class="hv-node">database</span>
         </div>
 
         <div class="hv-stats">

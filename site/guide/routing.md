@@ -6,8 +6,8 @@ description: Route reads and writes across named primary and replica targets wit
 # Routing & health
 
 Multi-target routing requires pooling and a `backends` list. Each target has a
-unique name, a role, and a PostgreSQL DSN that shares the same database identity
-family.
+unique name, a role, and a database DSN (a PostgreSQL URL for the current
+adapter) that shares the same database identity family.
 
 ```yaml
 listen: "127.0.0.1:5433"
@@ -99,8 +99,8 @@ Health transitions publish `backend_unhealthy` webhook events.
 
 ## Replica caveat
 
-Replica endpoints in Loom are independent PostgreSQL connections configured with
-the `replica` role. Loom does not manage replication, replication lag, or failover
+Replica endpoints in Loom are independent database connections (PostgreSQL
+instances for the current adapter) configured with the `replica` role. Loom does not manage replication, replication lag, or failover
 promotion. Use real read replicas or load-balanced endpoints appropriate for
 your deployment.
 

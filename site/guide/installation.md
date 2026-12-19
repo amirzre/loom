@@ -5,7 +5,7 @@ description: Download a release archive, build from source, or run Loom from the
 
 # Installation
 
-Loom runs as one executable between your application and PostgreSQL. The
+Loom runs as one executable between your application and your database. The
 dashboard is embedded in that executable. Go, Node, Docker, and a collector are
 not runtime requirements for a downloaded binary.
 

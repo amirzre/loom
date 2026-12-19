@@ -1,6 +1,6 @@
 ---
 title: TLS
-description: Configure client-facing PostgreSQL TLS, backend TLS through DSN parameters, and TLS for the admin listener.
+description: Configure client-facing database TLS, backend TLS through DSN parameters, and TLS for the admin listener.
 ---
 
 # TLS
@@ -10,7 +10,7 @@ Loom has three independent transport security policies:
 | Path | Configuration |
 | --- | --- |
 | Client → Loom (SQL) | `client_tls` |
-| Loom → PostgreSQL | DSN `sslmode` and CA/cert parameters on `backend.dsn` or each `backends[].dsn` |
+| Loom → Database | DSN `sslmode` and CA/cert parameters on `backend.dsn` or each `backends[].dsn` |
 | Browser/client → Admin API | `admin.tls_cert_file` and `admin.tls_key_file` |
 
 Certificate and key files are read at startup and frozen until restart. A failed
@@ -39,7 +39,8 @@ Behavior:
 
 ## Backend-facing TLS
 
-Backend TLS follows the PostgreSQL DSN. Configure verification explicitly:
+For the current PostgreSQL adapter, backend TLS follows the PostgreSQL DSN.
+Configure verification explicitly:
 
 ```yaml
 backend:

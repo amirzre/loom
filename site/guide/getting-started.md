@@ -1,13 +1,14 @@
 ---
 title: Getting started
-description: Run Loom against a disposable PostgreSQL database and benchmark a real query through it.
+description: Run Loom against a disposable database and benchmark a real query through it.
 ---
 
 # Getting started
 
-This quickstart runs Loom against the repository's disposable PostgreSQL 18
-Compose database, validates the configuration, checks readiness, sends real
-traffic through the proxy, and shuts down cleanly.
+This quickstart uses the current PostgreSQL adapter and runs Loom against the
+repository's disposable PostgreSQL 18 Compose database. It validates the
+configuration, checks readiness, sends real traffic through the proxy, and shuts
+down cleanly.
 
 ## Prerequisites
 

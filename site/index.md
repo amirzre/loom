@@ -1,11 +1,11 @@
 ---
 layout: home
 title: Loom documentation
-titleTemplate: PostgreSQL proxy documentation
+titleTemplate: Database proxy documentation
 
 hero:
   name: Loom
-  text: PostgreSQL visibility without code changes.
+  text: Database visibility without code changes.
   tagline: One binary between your application and your database. Observe real queries, control pooling and routing, and keep every advanced feature explicit.
   actions:
     - theme: brand
@@ -20,7 +20,7 @@ hero:
 
 features:
   - title: Zero code changes
-    details: Keep your existing PostgreSQL driver, SQL, and authentication flow. Change only the connection host and port.
+    details: Keep your existing database driver, queries, and authentication flow. Change only the connection host and port.
     link: /guide/introduction
     linkText: Why Loom?
     icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 5"/><path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13 19"/></svg>'
@@ -45,7 +45,7 @@ features:
     linkText: Review security model
     icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v6c0 4.2 2.9 7.7 7 9 4.1-1.3 7-4.8 7-9V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>'
   - title: Built-in benchmarking
-    details: Compare direct PostgreSQL and through-Loom latency with bounded workers, warmup, percentiles, and text or JSON reports.
+    details: Compare direct database and through-Loom latency with bounded workers, warmup, percentiles, and text or JSON reports.
     link: /guide/benchmarking
     linkText: Measure your workload
     icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16"/><path d="M7 8h10"/><path d="M7 16h10"/><path d="M4 12h16"/></svg>'
@@ -57,7 +57,7 @@ features:
 
 ## Try it locally
 
-Start the disposable PostgreSQL 18 database and run Loom with a small config file.
+This quickstart uses the current PostgreSQL adapter and the repository's disposable PostgreSQL 18 database.
 
 ::: code-group
 

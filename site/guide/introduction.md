@@ -1,17 +1,17 @@
 ---
 title: Introduction
-description: What Loom is, how it fits between your application and PostgreSQL, and what it deliberately does not do.
+description: What Loom is, how it fits between your application and your database, and what it deliberately does not do.
 ---
 
 # Introduction
 
-Loom is a lightweight, transparent PostgreSQL proxy. It sits between your
-application and PostgreSQL, speaks the PostgreSQL wire protocol, and adds query
+Loom is a lightweight, transparent database proxy. It sits between your
+application and your database, speaks the database wire protocol, and adds query
 visibility, optional transaction pooling, read routing, explicit TLS, signed
 webhooks, TTL caching, and an embedded operator dashboard.
 
-Your application keeps its existing PostgreSQL driver, SQL, and authentication
-flow. Point the connection host and port at Loom instead of PostgreSQL.
+Your application keeps its existing driver, SQL, and authentication flow. Point
+the connection host and port at Loom instead of the database.
 
 <ArchitectureFlow />
 
@@ -41,7 +41,7 @@ classified using only backend duration.
 | Dashboard | Embedded Svelte interface served by the authenticated admin listener with a live query stream |
 | Connection management | Direct authentication relay by default; opt-in transaction pooling with bounded waiters |
 | Routing | Named primary and replica targets, read/write classification, read-after-write policy, and real-query health probes |
-| Transport security | Client-facing PostgreSQL TLS, backend TLS following the DSN, and a separate TLS admin listener |
+| Transport security | Client-facing database TLS, backend TLS following the DSN, and a separate TLS admin listener |
 | Integrations | Prometheus metrics at `/metrics` on the admin listener and signed HMAC-SHA256 webhooks |
 | Operations | Hot reload for safe fields, readiness probe, structured logs, and a native benchmark command |
 
@@ -65,16 +65,18 @@ behavior:
 Read [Consistency & limits](/operations/limits) before enabling optional
 features in a shared environment.
 
-## Supported PostgreSQL versions
+## Database support
 
-Loom speaks protocol 3.0 and works across supported PostgreSQL majors. CI runs
-the core proxy, pooling, routing, and transaction scenarios against:
+Loom currently ships with a PostgreSQL adapter that speaks protocol 3.0 and works
+across supported PostgreSQL majors. CI runs the core proxy, pooling, routing,
+and transaction scenarios against:
 
 - PostgreSQL 15, 16, 17, 18, and 19
 - PostgreSQL 14 as legacy/end-of-line evidence
 
 Server capabilities are detected rather than assumed from version numbers where
-behavior differs.
+behavior differs. The core proxy remains engine-agnostic, so additional database
+adapters such as MySQL and Redis can be added without changing the core.
 
 ## Where to go next
 

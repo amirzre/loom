@@ -56,8 +56,8 @@ export LOOM_BACKEND_DSN="postgres://user:pass@127.0.0.1:5432/app?sslmode=disable
 
 | Section | Purpose |
 | --- | --- |
-| `listen` | Client-facing PostgreSQL listen address (`host:port`) |
-| `backend.dsn` | Single upstream PostgreSQL DSN for direct or single-pool mode |
+| `listen` | Client-facing database listen address (`host:port`) |
+| `backend.dsn` | Single upstream database DSN for direct or single-pool mode (PostgreSQL URL for the current adapter) |
 | `backends[]` | Named primary/replica target list; requires pooling and replaces `backend.dsn` |
 | `pool` | Opt-in transaction pooling limits and explicit unauthenticated-client opt-out |
 | `routing` | Replica availability fallback and read-after-write policy |
@@ -92,7 +92,7 @@ normal host or orchestrator permissions.
 ## Validation behavior
 
 `loom validate-config` checks syntax, fields, file references, and policy
-constraints without opening listeners or connecting to PostgreSQL. Use
+constraints without opening listeners or connecting to the database. Use
 `loom readiness` to verify backend authentication and connectivity.
 
 Common validation rules:

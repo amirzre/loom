@@ -6,8 +6,8 @@ description: Opt-in transaction pooling, bounded waiters, and the current client
 # Connection pooling
 
 By default Loom operates in **direct mode**: each client connection has one
-backend connection, and PostgreSQL performs client authentication. Direct mode
-relays the PostgreSQL handshake and has no shared session state between clients.
+backend connection, and the database performs client authentication. Direct mode
+relays the database handshake and has no shared session state between clients.
 
 Transaction pooling is opt-in through the `pool` section.
 
@@ -36,7 +36,8 @@ pool:
   idle_in_transaction_timeout: "30s"
 ```
 
-The pooled DSN must be a PostgreSQL URL with host, user, and database. Query
+For the current PostgreSQL adapter, the pooled DSN must be a PostgreSQL URL
+with host, user, and database. Query
 parameters such as `user`, `dbname`, `host`, or `port` cannot override the
 pooled identity or address.
 
@@ -66,7 +67,7 @@ broken transaction), Loom resets or discards the backend connection instead of
 reusing contaminated state.
 
 Idle transactions can be terminated using `idle_in_transaction_timeout`. When
-that timeout fires, the client receives a PostgreSQL error and the connection
+that timeout fires, the client receives a database error and the connection
 closes.
 
 ## Session-scope limits
@@ -78,7 +79,7 @@ Pooled leases are not persistent sessions. Expect these limitations:
 - Prepared statements and portals are managed for the lease lifetime and can be
   replayed on a new backend, but not all server-side objects carry across.
 - Pooled `CancelRequest` is unsupported.
-- PostgreSQL authentication is not performed per SQL client in pooled mode.
+- Database authentication is not performed per SQL client in pooled mode with the current adapter.
 
 For applications that depend on session state, use direct mode with one backend
 connection per client.

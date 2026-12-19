@@ -42,7 +42,7 @@ export default defineConfig({
   title: 'Loom',
   titleTemplate: ':title · Loom',
   description:
-    'PostgreSQL proxy with query insights, pooling, routing, caching and an embedded dashboard.',
+    'A lightweight database proxy with query insights, pooling, routing, caching and an embedded dashboard.',
   lang: 'en-US',
   base: '/loom/',
   appearance: true,
@@ -57,7 +57,7 @@ export default defineConfig({
       {
         property: 'og:description',
         content:
-          'One binary. Zero code changes. Total PostgreSQL visibility.',
+          'One binary. Zero code changes. Total database visibility.',
       },
     ],
   ],
@@ -107,7 +107,7 @@ export default defineConfig({
     },
     footer: {
       message: 'Released under the MIT License.',
-      copyright: 'Copyright © 2026 Amir',
+      copyright: 'Copyright © 2026 Loom',
     },
   },
 })

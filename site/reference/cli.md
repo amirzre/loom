@@ -15,7 +15,7 @@ flag values that might contain secrets.
 
 ## `loom run`
 
-Starts the PostgreSQL proxy listener and, when enabled, the admin listener.
+Starts the database proxy listener and, when enabled, the admin listener.
 
 ```sh
 loom run -config <path>
@@ -34,7 +34,7 @@ Signals:
 ## `loom validate-config`
 
 Validates syntax, fields, environment references, file permissions, and policy
-constraints without opening listeners or connecting to PostgreSQL.
+constraints without opening listeners or connecting to the database.
 
 ```sh
 loom validate-config -config <path>
@@ -72,7 +72,7 @@ loom bench -target <host:port> [flags]
 | Flag | Default | Description |
 | --- | --- | --- |
 | `-target` | required | Single literal `host:port`, bracket IPv6 |
-| `-dsn-env` | `LOOM_BENCH_DSN` | Environment variable holding the PostgreSQL URL |
+| `-dsn-env` | `LOOM_BENCH_DSN` | Environment variable holding the database URL (PostgreSQL URL) |
 | `-concurrency` | `4` | Persistent workers, `1–256` |
 | `-duration` | `10s` | Measurement admission window, `100ms–1h` |
 | `-warmup` | `2s` | Excluded warmup window, `0–1m` |

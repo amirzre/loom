@@ -32,7 +32,7 @@ Each query observation reports:
 | --- | --- |
 | `duration_ms` | Total observed query lifetime |
 | `queue_ms` | Time waiting for a pooled backend lease |
-| `backend_ms` | PostgreSQL execution and response time |
+| `backend_ms` | Backend database execution and response time |
 | `client_ms` | Client request transfer and response write time |
 | `baseline_samples` | Prior samples used for the current shape baseline |
 | `baseline_p50_ms`, `baseline_p95_ms` | Per-shape backend duration percentiles |

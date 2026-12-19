@@ -54,8 +54,9 @@ loom readiness -config /etc/loom/config.yaml -timeout 2s
 Why an exec probe instead of a TCP check:
 
 - Dialing the SQL listener only proves the process is accepting connections.
-- `readiness` performs real PostgreSQL authentication and `SELECT 1` against the
-  configured primary, including the configured TLS policy.
+- `readiness` performs real database authentication (PostgreSQL for the current
+  adapter) and `SELECT 1` against the configured primary, including the
+  configured TLS policy.
 - Failures do not leak configuration values or driver errors.
 
 The probe budget is bounded to `1ms–30s`; the default is `2s`.
@@ -68,7 +69,7 @@ The probe budget is bounded to `1ms–30s`; the default is `2s`.
 - `SIGHUP` reloads reloadable configuration fields on Linux/macOS. Windows
   requires a restart for configuration changes.
 - The admin `/healthz` endpoint is a lightweight liveness response and does not
-  check PostgreSQL connectivity.
+  check backend database connectivity.
 
 Use `readiness` for traffic admission and `/healthz` only as a process liveness
 signal if needed.
@@ -128,5 +129,5 @@ Remember:
 
 `docker compose up -d --wait postgres` starts the disposable PostgreSQL 18
 database. `deploy/replica-sim-init.sql` is available for routing fixture setup.
-Production deployments should use real PostgreSQL instances with explicit TLS
+Production deployments should use real database instances with explicit TLS
 and monitoring.

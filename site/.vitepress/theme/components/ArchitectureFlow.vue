@@ -8,7 +8,7 @@
       </div>
 
       <div class="arch-arrow" aria-hidden="true">
-        <span>PostgreSQL wire</span>
+        <span>database protocol</span>
         <svg viewBox="0 0 56 12">
           <path d="M2 6h46M43 2l5 4-5 4" />
         </svg>
@@ -21,7 +21,7 @@
       </div>
 
       <div class="arch-arrow" aria-hidden="true">
-        <span>PostgreSQL wire</span>
+        <span>database protocol</span>
         <svg viewBox="0 0 56 12">
           <path d="M2 6h46M43 2l5 4-5 4" />
         </svg>
@@ -29,7 +29,7 @@
 
       <div class="arch-node">
         <span class="arch-kicker">Database</span>
-        <strong>PostgreSQL</strong>
+        <strong>Database</strong>
         <span>Primary · optional replicas</span>
       </div>
     </div>
@@ -43,7 +43,7 @@
       </div>
     </div>
     <figcaption>
-      Default mode relays PostgreSQL authentication. Pooling, caching and routing
+      Default mode relays database authentication. Pooling, caching and routing
       are explicit opt-ins with documented consistency limits.
     </figcaption>
   </figure>

@@ -12,7 +12,7 @@ credentials as production infrastructure.
 
 | Surface | Default protection |
 | --- | --- |
-| SQL listener | Mirrors PostgreSQL authentication in direct mode; opt-in TLS via `client_tls` |
+| SQL listener | Mirrors database authentication in direct mode (PostgreSQL for the current adapter); opt-in TLS via `client_tls` |
 | Backend connection | Follows DSN TLS parameters; no plaintext downgrade after failed verification |
 | Admin API / dashboard | Disabled by default; when enabled requires Bearer auth and TLS (or explicit loopback plaintext) |
 | Metrics | Served only on the authenticated admin listener at `/metrics` |
@@ -36,7 +36,7 @@ use an environment hash instead of `credentials_file` on Windows.
 
 ## SQL client authentication and pooling
 
-Default direct mode relays PostgreSQL authentication between the client and the
+Default direct mode relays database authentication between the client and the
 backend. Loom does not verify SQL credentials itself in direct mode.
 
 Pooled mode currently requires:
@@ -56,7 +56,7 @@ authentication protects admin data, not SQL clients.
 
 - Configure `client_tls` for client SQL traffic whenever Loom is reachable over
   an untrusted network.
-- Use `sslmode=verify-full` with a trust root for remote PostgreSQL backends.
+- Use `sslmode=verify-full` with a trust root for remote database backends (PostgreSQL today).
 - Enable TLS on the admin listener with certificates, unless using the explicit
   loopback plaintext opt-out for local development.
 - Certificate and key files are read at startup and require a restart after

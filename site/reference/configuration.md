@@ -23,6 +23,9 @@ is omitted. Runtime consumers interpret some zero or empty values:
 
 ## Fields
 
+The fields below document the current PostgreSQL adapter. The engine-agnostic core
+is designed for additional database adapters.
+
 | YAML field | Loaded value | Meaning and validation |
 | --- | --- | --- |
 | `admin.allow_insecure_local_http` | `false` | Explicit loopback plaintext opt-out; only allowed for `localhost`/loopback with no TLS files. |
@@ -32,11 +35,11 @@ is omitted. Runtime consumers interpret some zero or empty values:
 | `admin.tls_cert_file` | `""` | Server certificate chain; required with `tls_key_file` unless insecure loopback HTTP is enabled. |
 | `admin.tls_key_file` | `""` | Server private key path. |
 | `admin.token_hash` | `""` | Bcrypt cost 10–12 hash supplied through an environment reference such as `${LOOM_ADMIN_HASH}`; never inline. Exactly one credential source is required when enabled. |
-| `backend.dsn` | required | Required when `backends` is empty. Supports PostgreSQL URL TLS parameters (`sslmode`, CA/cert) and environment references. |
+| `backend.dsn` | `required` | Required when `backends` is empty. For the current adapter, supports PostgreSQL URL TLS parameters (`sslmode`, CA/cert) and environment references. |
 | `backends` | `[]` | Optional named target list (at most 16). Requires pooling, excludes `backend.dsn`, and needs unique names/addresses, one primary, and the same database. |
-| `backends[].dsn` | required | PostgreSQL URL with host, user, and database; normally an environment reference. |
-| `backends[].name` | required | Unique lowercase target name matching `[a-z][a-z0-9_]{0,31}`. Used in bounded metric and history labels. |
-| `backends[].role` | required | `primary` or `replica`; exactly one primary is required. |
+| `backends[].dsn` | `required` | Database URL (PostgreSQL URL for the current adapter) with host, user, and database; normally an environment reference. |
+| `backends[].name` | `required` | Unique lowercase target name matching `[a-z][a-z0-9_]{0,31}`. Used in bounded metric and history labels. |
+| `backends[].role` | `required` | `primary` or `replica`; exactly one primary is required. |
 | `cache.allow_patterns` | `[]` | Whole-query RE2 allowlist patterns for eligible pooled reads. |
 | `cache.allow_tables` | `[]` | Schema-qualified relation names eligible for caching. |
 | `cache.deny_patterns` | `[]` | Whole-query RE2 exclusions that override allow rules. |
@@ -52,7 +55,7 @@ is omitted. Runtime consumers interpret some zero or empty values:
 | `health.interval` | `1s` | Time between `SELECT 1` health probes: `10ms` through `1m`. |
 | `health.recovery_successes` | `2` | Consecutive successes required before a target re-enters rotation: `1` through `10`. |
 | `health.timeout` | `500ms` | Per-probe timeout: `1ms` through `interval`. |
-| `listen` | required | Address Loom binds for PostgreSQL clients, for example `127.0.0.1:5433`. |
+| `listen` | `required` | Address Loom binds for database clients, for example `127.0.0.1:5433`. |
 | `log.format` | `""` | Runtime default `json`; also supports `text`. Format changes require restart. |
 | `log.level` | `""` | Runtime default `info`; one of `debug`, `info`, `warn`, `error`. Reloadable with SIGHUP. |
 | `pool.allow_unauthenticated_clients` | `false` | Explicit SQL client-auth opt-out currently required for pooled mode. |
@@ -75,9 +78,9 @@ is omitted. Runtime consumers interpret some zero or empty values:
 | `webhooks.backoff` | `100ms` | Initial retry backoff: `1ms` through `1m`. |
 | `webhooks.endpoints` | `[]` | Optional destinations (at most 16). Empty disables delivery. Restart-only. |
 | `webhooks.endpoints[].allow_insecure_local_http` | `false` | Explicitly permits HTTP to a numeric loopback IP for local testing. |
-| `webhooks.endpoints[].events` | required | Non-empty list of `slow_query`, `anomalous_query`, `backend_unhealthy`, `config_reloaded`. |
-| `webhooks.endpoints[].secret_env` | required | Name of an environment variable holding a 32–4096 byte HMAC signing key. |
-| `webhooks.endpoints[].url` | required | HTTPS destination without credentials, query, or fragment. |
+| `webhooks.endpoints[].events` | `required` | Non-empty list of `slow_query`, `anomalous_query`, `backend_unhealthy`, `config_reloaded`. |
+| `webhooks.endpoints[].secret_env` | `required` | Name of an environment variable holding a 32–4096 byte HMAC signing key. |
+| `webhooks.endpoints[].url` | `required` | HTTPS destination without credentials, query, or fragment. |
 | `webhooks.max_attempts` | `3` | Total delivery attempts including the first: `1` through `8`. |
 | `webhooks.max_backoff` | `2s` | Maximum retry backoff: `backoff` through `1m`. |
 | `webhooks.queue_size` | `128` | Pending notifications per endpoint: `1` through `4096`. |
@@ -91,7 +94,7 @@ retires surplus leased sockets on release; it does not interrupt a pinned
 transaction. Certificate and key material is frozen at startup.
 
 Incoming SQL TLS, backend TLS, and admin TLS are separate policies. Backend URL
-parameters govern Loom → PostgreSQL; `client_tls` governs the SQL listener;
+parameters govern Loom → database; `client_tls` governs the SQL listener;
 `admin` has independent TLS and Bearer authentication when enabled.
 
 Transactions pin a backend. Conservative post-write reads stay on the primary

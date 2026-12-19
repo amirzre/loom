@@ -3,7 +3,7 @@ const steps = [
   {
     number: '01',
     title: 'Point your driver at Loom',
-    body: 'Keep your PostgreSQL driver, SQL and authentication flow. Change only the connection host and port.',
+    body: 'Keep your existing driver, queries and authentication flow. Change only the connection host and port.',
   },
   {
     number: '02',
@@ -21,10 +21,10 @@ const steps = [
 <template>
   <section class="home-showcase" aria-label="How Loom fits into your stack">
     <div class="showcase-header">
-      <p class="eyebrow">Built for PostgreSQL operations</p>
+      <p class="eyebrow">Built for database operations</p>
       <h2>One binary between your app and your database.</h2>
       <p class="lead">
-        Loom stays out of your application code. It speaks the PostgreSQL wire
+        Loom stays out of your application code. It speaks the database wire
         protocol, exposes bounded diagnostics and keeps every optional control
         explicit.
       </p>
