@@ -13,3 +13,6 @@ docs
 config.yaml
 *.pem
 *.key
+
+# Documentation site (not part of the runtime image)
+site
