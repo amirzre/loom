@@ -65,7 +65,7 @@ golangci-lint run --build-tags=integration ./...
 
 ## Documentation
 
-The published documentation lives at https://amirzre.github.io/loom/ and is
+Read the published [documentation](https://amirzre.github.io/loom/), which is
 built from the VitePress project in `site/`:
 
 ```sh
