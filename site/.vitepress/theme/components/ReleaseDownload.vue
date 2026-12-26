@@ -332,16 +332,24 @@ onMounted(async () => {
   gap: 8px;
   padding: 11px 16px;
   border-radius: 9px;
-  background: var(--vp-c-brand-1);
-  color: var(--vp-c-bg);
+  background: var(--vp-button-brand-bg);
+  color: var(--vp-button-brand-text);
   font-size: 14px;
   font-weight: 650;
   text-decoration: none;
-  transition: filter 180ms ease;
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
 }
 
 .rd-button:hover {
-  filter: brightness(1.08);
+  background: var(--vp-button-brand-hover-bg);
+  color: var(--vp-button-brand-hover-text);
+}
+
+.rd-button:active {
+  background: var(--vp-button-brand-active-bg);
+  color: var(--vp-button-brand-active-text);
 }
 
 .rd-button svg {
