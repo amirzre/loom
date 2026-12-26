@@ -169,16 +169,24 @@ const steps = [
   flex: none;
   padding: 10px 16px;
   border-radius: 9px;
-  background: var(--vp-c-brand-1);
-  color: var(--vp-c-bg);
+  background: var(--vp-button-brand-bg);
+  color: var(--vp-button-brand-text);
   font-size: 14px;
   font-weight: 650;
   text-decoration: none;
-  transition: filter 180ms ease;
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
 }
 
 .showcase-button:hover {
-  filter: brightness(1.08);
+  background: var(--vp-button-brand-hover-bg);
+  color: var(--vp-button-brand-hover-text);
+}
+
+.showcase-button:active {
+  background: var(--vp-button-brand-active-bg);
+  color: var(--vp-button-brand-active-text);
 }
 
 .showcase-button svg {

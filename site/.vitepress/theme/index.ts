@@ -8,6 +8,7 @@ import './custom.css'
 import HeroVisual from './components/HeroVisual.vue'
 import HomeShowcase from './components/HomeShowcase.vue'
 import ArchitectureFlow from './components/ArchitectureFlow.vue'
+import ReleaseDownload from './components/ReleaseDownload.vue'
 
 export default {
   extends: DefaultTheme,
@@ -19,5 +20,6 @@ export default {
   enhanceApp({ app }) {
     app.component('HomeShowcase', HomeShowcase)
     app.component('ArchitectureFlow', ArchitectureFlow)
+    app.component('ReleaseDownload', ReleaseDownload)
   },
 } satisfies Theme
