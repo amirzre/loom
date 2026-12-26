@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Download a release archive, build from source, or run Loom from the container image.
+description: Install Loom with the install script, download a release archive, build from source, or run the container image.
 ---
 
 # Installation
@@ -9,9 +9,48 @@ Loom runs as one executable between your application and your database. The
 dashboard is embedded in that executable. Go, Node, Docker, and a collector are
 not runtime requirements for a downloaded binary.
 
+## Quick install
+
+### Download an archive
+
+<ReleaseDownload />
+
+### Linux and macOS installer
+
+The installer script detects Linux or macOS and amd64 or arm64, downloads the
+matching release archive, verifies it against `checksums.txt`, and installs the
+`loom` binary.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/amirzre/loom/main/scripts/install.sh | sh
+```
+
+By default, `loom` is installed to `$HOME/.local/bin`. If that directory is not
+on your `PATH`, the script adds it to your shell startup file; open a new
+terminal (or reload that file) and run `loom version`. Pin a release or choose a
+different destination with:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/amirzre/loom/main/scripts/install.sh \
+  | sh -s -- --version v0.1.0 --dir /usr/local/bin
+```
+
+The script requires `curl` and `tar`, plus `sha256sum`, `shasum`, or `openssl`
+for checksum verification.
+
+### Windows
+
+Use the download selector above to get the Windows ZIP for x64 or ARM64.
+Extract `loom.exe`, add its folder to your `PATH`, and run `loom version` from
+PowerShell or Command Prompt.
+
+Re-run the installer or download a newer ZIP to update. To uninstall, remove the
+installed binary and, if the Linux or macOS installer added it, the matching
+`PATH` line in your shell startup file.
+
 ## Release archives
 
-Published versions are attached to
+Published versions are also attached to
 [GitHub Releases](https://github.com/amirzre/loom/releases). Download the archive
 matching your operating system and CPU, verify it against `checksums.txt`, and
 extract the executable.
@@ -41,8 +80,12 @@ Binaries are unsigned, and macOS builds are not notarized.
 ### Verify the build
 
 ```sh
-./loom version
+loom version
 ```
+
+If you are running the binary directly from an extracted archive, use
+`./loom version` (or `.\loom.exe version` on Windows) until its folder is on
+your `PATH`.
 
 The output includes the version, source commit, build timestamp, Go toolchain,
 and platform. Release builds derive their version from the Git tag. A local
