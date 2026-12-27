@@ -3,9 +3,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/amirzre/loom/actions/workflows/ci.yml">
-    <img src="https://github.com/amirzre/loom/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" />
-  </a>
   <a href="https://github.com/amirzre/loom/releases">
     <img src="https://badgen.net/github/release/amirzre/loom?color=0b7285" alt="Latest release" />
   </a>
