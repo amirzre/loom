@@ -75,3 +75,71 @@ stderr and never contaminate the report on stdout.
   against disposable data.
 - Do not treat benchmark numbers as universal performance promises. Proxy
   overhead depends on workload, query size, TLS, pooling, and network conditions.
+
+## Published baseline
+
+The numbers below are a small, repeatable reference point for the proxy hop.
+They are not a general performance claim: the query is trivial, the database
+and Loom share a machine, and no TLS or pooling is involved.
+
+### Methodology
+
+- PostgreSQL 18.6 started with `docker compose up -d --wait postgres`.
+- Loom built from commit `e44bec8` on 2026-12-27, running in direct mode with
+  `admin` disabled and logging at `warn`.
+- Both targets tested with the same `loom bench` binary, same DSN credentials,
+  the default query (`SELECT 1`), unprepared extended protocol, and loopback
+  sockets with `sslmode=disable`.
+- Three runs per target and concurrency; the table reports the median. Each run
+  used a 1s warm-up and a 5s measured window, and completed with zero failures.
+- Host: Linux x86_64, Intel Core i7-10610U (8 logical CPUs), 31 GiB RAM. The
+  sandbox shares CPU time with other processes, so treat the absolute values
+  as smoke-test evidence rather than capacity planning numbers.
+
+### Reproduce the run
+
+```sh
+docker compose up -d --wait postgres
+go build -trimpath -o bin/loom ./cmd/loom
+
+export LOOM_BENCH_DSN='postgres://loom:loom@127.0.0.1:5432/loomdev?sslmode=disable'
+
+# Direct database target
+./bin/loom bench -target 127.0.0.1:5432 \
+  -duration 5s -warmup 1s -concurrency 4
+
+# Through-Loom target
+cat > /tmp/loom-bench.yaml <<'YAML'
+listen: "127.0.0.1:15432"
+backend:
+  dsn: "${LOOM_BENCH_DSN}"
+log: {level: warn, format: text}
+YAML
+./bin/loom validate-config -config /tmp/loom-bench.yaml
+./bin/loom run -config /tmp/loom-bench.yaml &
+
+./bin/loom bench -target 127.0.0.1:15432 \
+  -duration 5s -warmup 1s -concurrency 4
+
+# Repeat with -concurrency 16 and -format json, then stop the proxy
+```
+
+### Sample results
+
+| Target | Concurrency | Throughput | p50 | p95 | p99 | Failures |
+| --- | --- | --- | --- | --- | --- | --- |
+| PostgreSQL `127.0.0.1:5432` | 4 | 22,198 ops/s | 0.172 ms | 0.229 ms | 0.291 ms | 0 |
+| Loom direct mode `127.0.0.1:15432` | 4 | 9,633 ops/s | 0.389 ms | 0.573 ms | 0.778 ms | 0 |
+| PostgreSQL `127.0.0.1:5432` | 16 | 33,695 ops/s | 0.438 ms | 0.795 ms | 1.114 ms | 0 |
+| Loom direct mode `127.0.0.1:15432` | 16 | 13,323 ops/s | 1.114 ms | 2.081 ms | 2.720 ms | 0 |
+
+### Reading the numbers
+
+`SELECT 1` is the smallest possible query, which makes the proxy hop and
+wire-protocol observation relatively expensive compared with database work.
+The table shows that cost explicitly: on this loopback setup, direct mode adds
+roughly two tenths of a millisecond at p50 with four workers and reduces
+throughput for this tiny query. Real workloads should use `-query-file` with representative SQL,
+and should measure with TLS, network latency, and pooling enabled when those
+are part of the deployment. Use the dashboard or query insights to inspect the
+client, queue, and backend time split behind client-observed latency.

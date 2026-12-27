@@ -3,6 +3,19 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/amirzre/loom/releases">
+    <img src="https://badgen.net/github/release/amirzre/loom?color=0b7285" alt="Latest release" />
+  </a>
+  <img src="https://badgen.net/badge/Go/1.25.0/0b7285" alt="Go version" />
+  <a href="LICENSE">
+    <img src="https://badgen.net/github/license/amirzre/loom?color=0b7285" alt="License" />
+  </a>
+  <a href="https://amirzre.github.io/loom/">
+    <img src="https://badgen.net/badge/docs/online/0b7285" alt="Documentation" />
+  </a>
+</p>
+
+<p align="center">
   <a href="https://amirzre.github.io/loom/">
     <img src="assets/dashboard.gif" alt="Loom dashboard showing query throughput, backend health, and live query observations" width="900" />
   </a>
@@ -30,6 +43,7 @@
 
 <p align="center">
   <a href="https://github.com/amirzre/loom/releases">Releases</a> ·
+  <a href="https://github.com/amirzre/loom/discussions">Discussions</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="SECURITY.md">Security</a> ·
   <a href="LICENSE">License</a>

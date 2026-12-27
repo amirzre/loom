@@ -79,10 +79,10 @@ Use short TTLs and allowlists for data where bounded staleness is acceptable.
 
 ## Database compatibility
 
-Loom currently ships with a PostgreSQL adapter. CI verifies core proxy, pooling,
-transaction pinning, bounded pool load, and routing scenarios across PostgreSQL
-15–19, with PostgreSQL 14 included as legacy evidence. Unsupported newer protocol capabilities are detected rather than
-assumed from version numbers where applicable.
+Loom supports PostgreSQL 15 and newer through its current PostgreSQL protocol
+3.0 adapter. CI runs the core integration suite against PostgreSQL 18 from the
+repository's disposable Compose fixture. Unsupported newer protocol capabilities
+are detected rather than assumed from version numbers where applicable.
 
 The core proxy remains engine-agnostic, so additional database adapters such as
 MySQL and Redis can be added later without changing the core interfaces.

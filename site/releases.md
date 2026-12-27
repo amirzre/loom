@@ -11,8 +11,8 @@ versions. There is no version constant to edit in source.
 ## How a release is published
 
 1. Changes are reviewed and merged to `main`.
-2. CI runs linting, tests, integration tests, dashboard checks, native macOS and
-   Windows checks, and the PostgreSQL compatibility matrix.
+2. CI runs linting, tests, integration tests, dashboard checks, and the
+   documentation build.
 3. A maintainer creates and pushes a tag:
 
 ```sh

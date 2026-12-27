@@ -9,6 +9,10 @@ Thank you for helping improve Loom. The repository uses Go for the proxy and
 admin API, Svelte for the dashboard, and VitePress for these documentation
 pages.
 
+For usage questions, deployment stories, and early ideas, use
+[GitHub Discussions](https://github.com/amirzre/loom/discussions). Report bugs
+and propose concrete features through the issue forms.
+
 ## Prerequisites
 
 - Go 1.25 or newer (see `go.mod`)

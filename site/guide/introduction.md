@@ -67,12 +67,9 @@ features in a shared environment.
 
 ## Database support
 
-Loom currently ships with a PostgreSQL adapter that speaks protocol 3.0 and works
-across supported PostgreSQL majors. CI runs the core proxy, pooling, routing,
-and transaction scenarios against:
-
-- PostgreSQL 15, 16, 17, 18, and 19
-- PostgreSQL 14 as legacy/end-of-line evidence
+Loom supports PostgreSQL 15 and newer. The current adapter speaks PostgreSQL
+protocol 3.0, and CI runs the core integration suite against PostgreSQL 18 from
+the repository's disposable Compose fixture.
 
 Server capabilities are detected rather than assumed from version numbers where
 behavior differs. The core proxy remains engine-agnostic, so additional database
@@ -80,8 +77,11 @@ adapters such as MySQL and Redis can be added without changing the core.
 
 ## Where to go next
 
+- [How Loom compares](/guide/comparison) — see how it differs from PgBouncer,
+  PgCat, and pgpool-II.
 - [Getting started](/guide/getting-started) — run Loom against a disposable
   database in about five minutes.
+- [Integrations](/guide/integrations/) — connect Go, Django, Rails, or Prisma.
 - [Configuration](/guide/configuration) — understand config loading, validation,
   and defaults.
 - [Architecture](/guide/architecture) — see how the packages and request path

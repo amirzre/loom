@@ -2,9 +2,18 @@ import { defineConfig } from 'vitepress'
 
 const guideItems = [
   { text: 'Introduction', link: '/guide/introduction' },
+  { text: 'How Loom compares', link: '/guide/comparison' },
   { text: 'Getting started', link: '/guide/getting-started' },
   { text: 'Installation', link: '/guide/installation' },
   { text: 'Architecture', link: '/guide/architecture' },
+]
+
+const integrationItems = [
+  { text: 'Overview', link: '/guide/integrations/' },
+  { text: 'Go with pgx', link: '/guide/integrations/go-pgx' },
+  { text: 'Django', link: '/guide/integrations/django' },
+  { text: 'Ruby on Rails', link: '/guide/integrations/rails' },
+  { text: 'Prisma', link: '/guide/integrations/prisma' },
 ]
 
 const featureItems = [
@@ -60,6 +69,21 @@ export default defineConfig({
           'One binary. Zero code changes. Total database visibility.',
       },
     ],
+    [
+      'meta',
+      {
+        property: 'og:image',
+        content: 'https://amirzre.github.io/loom/social-preview.png',
+      },
+    ],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+    [
+      'meta',
+      {
+        name: 'twitter:image',
+        content: 'https://amirzre.github.io/loom/social-preview.png',
+      },
+    ],
   ],
   markdown: {
     theme: {
@@ -79,6 +103,7 @@ export default defineConfig({
     ],
     sidebar: [
       { text: 'Start here', items: guideItems },
+      { text: 'Integrations', items: integrationItems },
       { text: 'Features', items: featureItems },
       { text: 'Reference', items: referenceItems },
       { text: 'Operations', items: operationItems },

@@ -52,10 +52,11 @@ Optional scenarios use extra fixtures:
 - `LOOM_TEST_TLS_POSTGRES_DSN` for backend TLS tests.
 
 Missing fixture variables produce explicit skips; a skipped run is not full
-acceptance. CI supplies the fixtures through `.github/workflows/ci.yml`, including
-the PostgreSQL 14–19 compatibility matrix run with
-`.github/scripts/test-compat.sh <major>`. CI also runs native macOS and Windows
-checks; branch protection should require the aggregate **Required checks** job.
+acceptance. CI supplies the PostgreSQL fixture through `.github/workflows/ci.yml`;
+branch protection should require the aggregate **Required checks** job.
+
+Optional local compatibility checks for supported PostgreSQL majors are available
+through `.github/scripts/test-compat.sh <15|16|17|18|19>`.
 
 Also lint the integration-tagged files:
 
