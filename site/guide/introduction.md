@@ -80,8 +80,11 @@ adapters such as MySQL and Redis can be added without changing the core.
 
 ## Where to go next
 
+- [How Loom compares](/guide/comparison) — see how it differs from PgBouncer,
+  PgCat, and pgpool-II.
 - [Getting started](/guide/getting-started) — run Loom against a disposable
   database in about five minutes.
+- [Integrations](/guide/integrations/) — connect Go, Django, Rails, or Prisma.
 - [Configuration](/guide/configuration) — understand config loading, validation,
   and defaults.
 - [Architecture](/guide/architecture) — see how the packages and request path
