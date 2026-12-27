@@ -1,15 +1,15 @@
 #!/bin/sh
-# CI-owned single-major fixtures. Root developer Compose never pulls this matrix.
+# Local compatibility fixtures for supported PostgreSQL majors.
 set -eu
 
 usage() {
-  printf 'Usage: test-compat.sh <14|15|16|17|18|19>\n' >&2
+  printf 'Usage: test-compat.sh <15|16|17|18|19>\n' >&2
   exit 2
 }
 
 [ "$#" -eq 1 ] || usage
 case "$1" in
-  14|15|16|17|18|19) major=$1 ;;
+  15|16|17|18|19) major=$1 ;;
   *) usage ;;
 esac
 
