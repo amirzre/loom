@@ -4,17 +4,17 @@
 
 <p align="center">
   <a href="https://github.com/amirzre/loom/actions/workflows/ci.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/amirzre/loom/ci.yml?branch=main&style=flat-square&label=CI" alt="CI status" />
+    <img src="https://github.com/amirzre/loom/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" />
   </a>
   <a href="https://github.com/amirzre/loom/releases">
-    <img src="https://img.shields.io/github/v/release/amirzre/loom?style=flat-square&color=0b7285" alt="Latest release" />
+    <img src="https://badgen.net/github/release/amirzre/loom?color=0b7285" alt="Latest release" />
   </a>
-  <img src="https://img.shields.io/github/go-mod/go-version/amirzre/loom?style=flat-square&color=0b7285" alt="Go version" />
+  <img src="https://badgen.net/badge/Go/1.25.0/0b7285" alt="Go version" />
   <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/amirzre/loom?style=flat-square&color=0b7285" alt="License" />
+    <img src="https://badgen.net/github/license/amirzre/loom?color=0b7285" alt="License" />
   </a>
   <a href="https://amirzre.github.io/loom/">
-    <img src="https://img.shields.io/badge/docs-online-0b7285?style=flat-square" alt="Documentation" />
+    <img src="https://badgen.net/badge/docs/online/0b7285" alt="Documentation" />
   </a>
 </p>
 
