@@ -54,7 +54,7 @@ datasource db {
 }
 ```
 
-Pooled mode still has the session, prepared-statement and authentication limits
+Pooled mode still has the session, prepared-statement and shared-identity limits
 described in [Connection pooling](/guide/pooling) and
 [Consistency & limits](/operations/limits); test your Prisma version carefully
 before enabling it.

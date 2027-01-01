@@ -22,7 +22,6 @@ backends:
 
 pool:
   enabled: true
-  allow_unauthenticated_clients: true
 
 routing:
   no_healthy_replicas: "primary"
@@ -43,6 +42,7 @@ health:
 - Names must match lowercase identifier rules, be unique, and use bounded metric
   labels.
 - Each role is `primary` or `replica`, with exactly one primary.
+- All targets must use the same database and user identity.
 - Addresses must be unique and every target must use the same database path.
 - DSNs may not override identity or address through query parameters.
 

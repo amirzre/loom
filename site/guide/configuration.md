@@ -59,7 +59,7 @@ export LOOM_BACKEND_DSN="postgres://user:pass@127.0.0.1:5432/app?sslmode=disable
 | `listen` | Client-facing database listen address (`host:port`) |
 | `backend.dsn` | Single upstream database DSN for direct or single-pool mode (PostgreSQL URL for the current adapter) |
 | `backends[]` | Named primary/replica target list; requires pooling and replaces `backend.dsn` |
-| `pool` | Opt-in transaction pooling limits and explicit unauthenticated-client opt-out |
+| `pool` | Opt-in transaction pooling limits and shared-identity client authentication |
 | `routing` | Replica availability fallback and read-after-write policy |
 | `health` | Periodic `SELECT 1` probes for pooled backends |
 | `cache` | Opt-in TTL result cache policy and capacity bounds |
@@ -99,8 +99,8 @@ Common validation rules:
 
 - `listen` is required.
 - Either `backend.dsn` or `backends[]` is required, not both.
-- `pool.enabled: true` requires `pool.allow_unauthenticated_clients: true` until
-  pooled client authentication is available.
+- `pool.enabled: true` requires a PostgreSQL `backend.dsn` URL with host, user,
+  password, and database; clients authenticate as that configured identity.
 - `cache.enabled: true` requires pooling and a non-empty allowlist.
 - `admin.enabled: true` requires exactly one credential source and TLS files
   unless loopback plaintext is explicitly allowed.

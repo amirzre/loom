@@ -50,10 +50,9 @@ classified using only backend duration.
 Loom is deliberately conservative about features that can change application
 behavior:
 
-- **Transaction pooling** currently requires an explicit SQL client-auth opt-out
-  (`pool.allow_unauthenticated_clients: true`) and one fixed database identity.
-  It is intended for isolated development until client authentication is
-  implemented.
+- **Transaction pooling** authenticates clients with SCRAM-SHA-256 as the
+  configured backend DSN identity and currently supports one shared identity;
+  per-user pools are not implemented yet.
 - **Result caching** is TTL-based and **not write-invalidated**. An update can be
   followed by a stale cached read until the entry expires or is evicted. Caching
   requires pooling and an explicit allowlist.

@@ -12,10 +12,12 @@ these limits before enabling optional features.
 
 - Default **direct mode** relays database authentication to the backend
   (PostgreSQL authentication for the current adapter).
-- **Pooled mode** currently requires `pool.allow_unauthenticated_clients: true`
-  and one fixed database identity from the DSN. Loom does not authenticate
-  individual SQL clients in pooled mode.
+- **Pooled mode** authenticates clients with SCRAM-SHA-256 against the password
+  in the configured backend DSN. Clients must match the configured user,
+  database, and password, and currently share that single identity; per-user
+  pools are not supported yet.
 - Pooled **`CancelRequest`** is unsupported.
+- SCRAM channel binding (`SCRAM-SHA-256-PLUS`) is not offered in pooled mode.
 - Session state (`SET`, temporary objects, prepared statements) does not
   generally survive an autocommit lease return in pooled mode.
 - Idle transactions can be bounded with `pool.idle_in_transaction_timeout`.

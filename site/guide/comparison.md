@@ -15,14 +15,14 @@ fits every deployment.
 | | Loom | PgBouncer | PgCat | pgpool-II |
 | --- | --- | --- | --- | --- |
 | Main focus | Transparent proxy with query insights, pooling, routing and cache | Lightweight connection pooling | Pooler with sharding, load balancing and failover | Pooling, load balancing and high availability |
-| Pool modes | Opt-in transaction pooling (client-auth opt-out in v0.1) | Session, transaction, statement | Session, transaction | Connection pooling |
+| Pool modes | Opt-in transaction pooling for the configured DSN identity | Session, transaction, statement | Session, transaction | Connection pooling |
 | Read/write routing | Primary and replica targets with read-after-write policy and health probes | No | Read-query load balancing and failover | Load balancing and high availability |
 | Result cache | Opt-in TTL cache (not write-invalidated) | No | No | In-memory query cache |
 | Embedded dashboard | Yes, on the authenticated admin listener | No; admin console and external dashboards | No; admin database, Prometheus and external dashboards | No; logs, statistics and external tooling |
 | Query insights | Fingerprints, bounded history, slow/anomaly thresholds and latency phases | Pooler statistics through the admin console | Pooler statistics through the admin database and Prometheus | Logs and statistics |
 | Metrics | Prometheus `/metrics` on the authenticated admin listener | External exporters | Prometheus `/metrics` | External exporters and statistics |
 | TLS | Client and backend TLS, plus admin TLS | Client and backend TLS | Client and backend TLS | Client and backend TLS |
-| Client authentication | Direct mode relays database authentication; pooled mode is an explicit opt-out | Auth passthrough and `auth_query` | Password authentication and auth passthrough | Multiple authentication methods |
+| Client authentication | Direct mode relays database authentication; pooled mode verifies SCRAM-SHA-256 for the configured identity | Auth passthrough and `auth_query` | Password authentication and auth passthrough | Multiple authentication methods |
 | Maturity | Early (v0.1, PostgreSQL adapter) | Long production track record | Production-used; some features experimental | Long-lived, feature-rich |
 
 ## Where Loom is different
@@ -57,8 +57,9 @@ callers have fixed bounds so a busy workload degrades predictably.
 
 Loom does not implement replication, failover promotion, sharding, or
 statement pooling, and it has no dedicated session-pooling mode. It is not a
-replacement for a high-availability setup. Its PostgreSQL pooling is also still opt-in behind an explicit
-unauthenticated-client setting in v0.1.
+replacement for a high-availability setup. Its PostgreSQL pooling is also
+limited to one configured database identity; per-user pools are not implemented
+yet.
 
 ## Choosing a starting point
 

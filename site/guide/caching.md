@@ -28,7 +28,6 @@ Caching requires all three:
 ```yaml
 pool:
   enabled: true
-  allow_unauthenticated_clients: true
 
 cache:
   enabled: true

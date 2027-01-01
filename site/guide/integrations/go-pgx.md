@@ -74,10 +74,10 @@ Loom's SQL listener.
 ## Pooling and session behavior
 
 Direct mode works with pgx's normal prepared-statement behavior and preserves
-session state. If you enable Loom's pooled mode, test pgx's query execution
-settings and transaction patterns against the documented session limits: Loom
-v0.1 requires `pool.allow_unauthenticated_clients: true` and does not
-authenticate individual SQL clients. See [Connection pooling](/guide/pooling)
+session state. If you enable Loom's pooled mode, connect with the configured DSN
+identity and password; Loom verifies SCRAM-SHA-256 and currently supports one
+shared identity. Test pgx's query execution settings and transaction patterns
+against the documented session limits. See [Connection pooling](/guide/pooling)
 and [Consistency & limits](/operations/limits).
 
 ## Verify the integration

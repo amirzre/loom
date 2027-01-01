@@ -47,11 +47,11 @@ enabled on Loom and your certificate policy requires it.
   separate from Loom's `pool.max_size` when Loom pooling is enabled.
 - Direct mode preserves prepared statements, session settings and normal
   transaction behavior, so existing Rails features work as expected.
-- If you enable Loom's pooled mode, ActiveRecord's prepared statements and
-  session state can be affected. Try `prepared_statements: false` in the
-  adapter configuration and test transactions and queries carefully; v0.1
-  pooling also requires the unauthenticated-client opt-out and a fixed
-  database identity.
+- If you enable Loom's pooled mode, connect with the configured DSN identity
+  and password. ActiveRecord's prepared statements and session state can be
+  affected; try `prepared_statements: false` in the adapter configuration and
+  test transactions and queries carefully. Pooled mode currently supports one
+  shared database identity, not per-user pools.
 - Run migrations in direct mode (or directly against the database when
   experimenting with pooled mode).
 

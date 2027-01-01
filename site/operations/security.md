@@ -39,18 +39,11 @@ use an environment hash instead of `credentials_file` on Windows.
 Default direct mode relays database authentication between the client and the
 backend. Loom does not verify SQL credentials itself in direct mode.
 
-Pooled mode currently requires:
-
-```yaml
-pool:
-  enabled: true
-  allow_unauthenticated_clients: true
-```
-
-This is an explicit opt-out because pooled SQL client authentication is not
-implemented yet. Every pooled client uses the single configured backend
-identity. Use pooling only in isolated development environments. Admin
-authentication protects admin data, not SQL clients.
+Pooled mode authenticates each SQL client with SCRAM-SHA-256 using the password
+from the configured backend DSN. Clients must use the configured user, database,
+and password, and currently share that single identity; per-user pools are not
+implemented yet. Keep the DSN password in an environment variable and use direct
+mode when clients need distinct database identities.
 
 ## TLS
 
@@ -101,7 +94,7 @@ See [TLS](/guide/tls).
 - [ ] Set explicit TLS on client, backend, and admin paths for remote traffic.
 - [ ] Use `verify-full` and a trusted CA for backend connections.
 - [ ] Keep the admin listener private or behind a TLS-terminating proxy.
-- [ ] Keep pooling disabled or isolated until SQL client authentication lands.
+- [ ] Use pooled mode only when all clients legitimately share the configured database identity.
 - [ ] Enable cache allowlists only for staleness-tolerant tables.
 - [ ] Leave `capture_parameters` disabled unless required.
 - [ ] Run the container read-only as UID/GID `65532`.

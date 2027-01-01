@@ -58,7 +58,7 @@ Guidance:
 - Use `verify-full` with a trust root for remote production databases.
 - `sslcert` and `sslkey` must be supplied as a pair.
 - `sslnegotiation` may be `postgres` (default) or `direct`.
-- URL parameters cannot override host, port, user, or database in pooled mode.
+- URL parameters cannot override host, port, user, password, or database in pooled mode.
 - Omitting `sslmode` keeps the legacy direct-relay behavior; pooled targets use
   libpq's `prefer` default.
 - Certificate verification failures never fall back to plaintext.

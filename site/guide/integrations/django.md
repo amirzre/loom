@@ -47,8 +47,8 @@ If `client_tls` is enabled on Loom, add the matching `sslmode` through
   the connection.
 - Transactions and `ATOMIC_REQUESTS` use normal PostgreSQL transaction
   boundaries. Loom's optional pooling pins a transaction to one backend lease,
-  but pooled mode has session and authentication limits; see
-  [Connection pooling](/guide/pooling).
+  but pooled mode uses the configured shared DSN identity and has session
+  limits; see [Connection pooling](/guide/pooling).
 - `manage.py migrate` works through Loom in direct mode. If you experiment with
   pooled mode, run migrations against the database directly and review the
   pooled-mode limits first.

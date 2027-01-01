@@ -1,6 +1,6 @@
 ---
 title: Connection pooling
-description: Opt-in transaction pooling, bounded waiters, and the current client-authentication tradeoff.
+description: Opt-in transaction pooling with client authentication, bounded waiters, and shared-identity limits.
 ---
 
 # Connection pooling
@@ -11,14 +11,19 @@ relays the database handshake and has no shared session state between clients.
 
 Transaction pooling is opt-in through the `pool` section.
 
-::: warning Pooling requires an explicit client-auth opt-out
+## Client authentication
 
-Pooled mode currently requires `pool.allow_unauthenticated_clients: true`. Loom
-does not authenticate SQL clients in pooled mode yet, and all pooled clients use
-the single identity from the configured DSN. Use pooling only in isolated
-development environments until client authentication is implemented.
+Pooled mode authenticates each client with SCRAM-SHA-256 using the password from
+`backend.dsn` (or the primary target DSN). Clients must connect with the same
+user, database, and password as that configured identity. Authentication happens
+before a backend lease is issued; failures return a `28P01` error and increment
+`loom_auth_failures_total{surface="client"}`.
 
-:::
+All pooled clients currently share that single configured identity. Per-user and
+per-database pools are not implemented yet, and startup parameters cannot
+override the pooled identity. SCRAM channel binding (`SCRAM-SHA-256-PLUS`) is not
+offered; clients using the default `channel_binding=prefer` fall back to
+`SCRAM-SHA-256`.
 
 ## Enabling pooling
 
@@ -29,7 +34,6 @@ backend:
 
 pool:
   enabled: true
-  allow_unauthenticated_clients: true
   max_size: 10
   max_wait: "5s"
   max_waiters: 128
@@ -37,16 +41,14 @@ pool:
 ```
 
 For the current PostgreSQL adapter, the pooled DSN must be a PostgreSQL URL
-with host, user, and database. Query
-parameters such as `user`, `dbname`, `host`, or `port` cannot override the
-pooled identity or address.
+with host, user, password, and database. Query parameters such as `user`,
+`dbname`, `host`, or `port` cannot override the pooled identity or address.
 
 ## Pool limits
 
 | Key | Loaded default | Effective behavior |
 | --- | --- | --- |
 | `pool.enabled` | `false` | Enables pooled mode |
-| `pool.allow_unauthenticated_clients` | `false` | Explicit opt-out required for pooling |
 | `pool.max_size` | `0` | Bounded established and dialing connections; zero means `10` |
 | `pool.max_wait` | `0s` | Complete acquisition budget including dial/check; zero rejects immediately when exhausted |
 | `pool.max_waiters` | `0` | Waiting callers bound; zero means `128` |
@@ -79,7 +81,9 @@ Pooled leases are not persistent sessions. Expect these limitations:
 - Prepared statements and portals are managed for the lease lifetime and can be
   replayed on a new backend, but not all server-side objects carry across.
 - Pooled `CancelRequest` is unsupported.
-- Database authentication is not performed per SQL client in pooled mode with the current adapter.
+- Pooled clients authenticate as the configured DSN identity; per-user pools are
+  not supported yet.
+- SCRAM channel binding (`SCRAM-SHA-256-PLUS`) is not offered in pooled mode.
 
 For applications that depend on session state, use direct mode with one backend
 connection per client.

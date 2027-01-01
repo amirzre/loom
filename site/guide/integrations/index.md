@@ -33,12 +33,12 @@ connection maps to one backend connection.
 
 ## Pooled mode is opt-in and limited
 
-Pooled mode is useful for experiments, but v0.1 requires
-`pool.allow_unauthenticated_clients: true` and one fixed database identity.
-Session state and prepared statements are not guaranteed to survive a lease
-return. Use direct mode for production traffic and review
-[Connection pooling](/guide/pooling) and [Consistency & limits](/operations/limits)
-before changing the application's connection behavior.
+Pooled mode authenticates clients with SCRAM-SHA-256 using the configured
+backend DSN identity (user, password, and database). Per-user pools are not
+supported yet, and session state and prepared statements are not guaranteed to
+survive a lease return. Review [Connection pooling](/guide/pooling) and
+[Consistency & limits](/operations/limits) before changing the application's
+connection behavior.
 
 ## Verify the integration
 

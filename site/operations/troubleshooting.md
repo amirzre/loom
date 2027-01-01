@@ -22,7 +22,7 @@ Check:
 - Every `${ENV_NAME}` placeholder is set, including placeholders in comments
 - Quoted placeholders for strings and URLs
 - `backend.dsn` vs `backends` exclusivity
-- Pooling requires `pool.allow_unauthenticated_clients: true`
+- Pooling requires a password in `backend.dsn`; clients must use the same configured identity and password
 - Cache requires pooling and a non-empty allowlist
 - Admin requires TLS (or loopback plaintext opt-in) and exactly one credential
   source

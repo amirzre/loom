@@ -35,8 +35,8 @@ is designed for additional database adapters.
 | `admin.tls_cert_file` | `""` | Server certificate chain; required with `tls_key_file` unless insecure loopback HTTP is enabled. |
 | `admin.tls_key_file` | `""` | Server private key path. |
 | `admin.token_hash` | `""` | Bcrypt cost 10–12 hash supplied through an environment reference such as `${LOOM_ADMIN_HASH}`; never inline. Exactly one credential source is required when enabled. |
-| `backend.dsn` | `required` | Required when `backends` is empty. For the current adapter, supports PostgreSQL URL TLS parameters (`sslmode`, CA/cert) and environment references. |
-| `backends` | `[]` | Optional named target list (at most 16). Requires pooling, excludes `backend.dsn`, and needs unique names/addresses, one primary, and the same database. |
+| `backend.dsn` | `required` | Required when `backends` is empty. For pooling, the URL must include host, user, password, and database. Supports PostgreSQL URL TLS parameters (`sslmode`, CA/cert) and environment references. |
+| `backends` | `[]` | Optional named target list (at most 16). Requires pooling, excludes `backend.dsn`, and needs unique names/addresses, one primary, and the same user and database. |
 | `backends[].dsn` | `required` | Database URL (PostgreSQL URL for the current adapter) with host, user, and database; normally an environment reference. |
 | `backends[].name` | `required` | Unique lowercase target name matching `[a-z][a-z0-9_]{0,31}`. Used in bounded metric and history labels. |
 | `backends[].role` | `required` | `primary` or `replica`; exactly one primary is required. |
@@ -58,8 +58,8 @@ is designed for additional database adapters.
 | `listen` | `required` | Address Loom binds for database clients, for example `127.0.0.1:5433`. |
 | `log.format` | `""` | Runtime default `json`; also supports `text`. Format changes require restart. |
 | `log.level` | `""` | Runtime default `info`; one of `debug`, `info`, `warn`, `error`. Reloadable with SIGHUP. |
-| `pool.allow_unauthenticated_clients` | `false` | Explicit SQL client-auth opt-out currently required for pooled mode. |
-| `pool.enabled` | `false` | Enables transaction pooling; false preserves backend-authenticated direct relay. |
+
+| `pool.enabled` | `false` | Enables transaction pooling; clients authenticate as the configured DSN identity. |
 | `pool.idle_in_transaction_timeout` | `0s` | Bounds idle open transactions; zero disables the timeout. |
 | `pool.max_size` | `0` | Established and dialing connection cap; zero selects `10`. Reloadable. |
 | `pool.max_wait` | `0s` | Full acquisition budget including dial/check; zero rejects immediately when exhausted. |
