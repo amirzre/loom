@@ -15,7 +15,7 @@ def write_config(path: Path) -> None:
     path.write_text(
         """listen: '127.0.0.1:15432'
 backend: {dsn: '${LOOM_E2E_BACKEND_DSN}'}
-pool: {enabled: true, allow_unauthenticated_clients: true, max_size: 4}
+pool: {enabled: true, max_size: 4}
 admin:
   enabled: true
   listen: '127.0.0.1:18080'

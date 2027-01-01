@@ -189,8 +189,7 @@ backend:
 func TestLoadPoolValidation(t *testing.T) {
 	for _, tc := range []struct{ name, yaml, want string }{
 		{"secure default", "", ""},
-		{"pool requires auth opt out", "pool:\n  enabled: true\n", "pool.allow_unauthenticated_clients"},
-		{"valid explicit opt out", "pool:\n  enabled: true\n  allow_unauthenticated_clients: true\n  max_size: 2\n  max_wait: 2s\n  max_waiters: 4\n  idle_in_transaction_timeout: 30s\n", ""},
+		{"valid pooling", "pool:\n  enabled: true\n  max_size: 2\n  max_wait: 2s\n  max_waiters: 4\n  idle_in_transaction_timeout: 30s\n", ""},
 		{"negative size", "pool:\n  max_size: -1\n", "pool.max_size"},
 		{"negative waiter limit", "pool:\n  max_waiters: -1\n", "pool.max_waiters"},
 		{"negative wait", "pool:\n  max_wait: -1s\n", "pool.max_wait"},
@@ -199,7 +198,7 @@ func TestLoadPoolValidation(t *testing.T) {
 		{"negative shutdown timeout", "proxy:\n  shutdown_timeout: -1s\n", "proxy.shutdown_timeout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := writeTemp(t, "listen: 127.0.0.1:5433\nbackend:\n  dsn: postgres://loom@127.0.0.1:5432/loomdev\n"+tc.yaml)
+			path := writeTemp(t, "listen: 127.0.0.1:5433\nbackend:\n  dsn: postgres://loom:loom@127.0.0.1:5432/loomdev\n"+tc.yaml)
 			cfg, err := config.Load(path)
 			if tc.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -210,10 +209,10 @@ func TestLoadPoolValidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.yaml == "" && (cfg.Pool.Enabled || cfg.Pool.AllowUnauthenticatedClients) {
+			if tc.yaml == "" && cfg.Pool.Enabled {
 				t.Fatal("insecure default")
 			}
-			if tc.name == "valid explicit opt out" && (cfg.Pool.MaxSize != 2 || cfg.Pool.MaxWait.String() != "2s" || cfg.Pool.MaxWaiters != 4 || cfg.Pool.IdleInTransactionTimeout.String() != "30s") {
+			if tc.name == "valid pooling" && (cfg.Pool.MaxSize != 2 || cfg.Pool.MaxWait.String() != "2s" || cfg.Pool.MaxWaiters != 4 || cfg.Pool.IdleInTransactionTimeout.String() != "30s") {
 				t.Fatalf("pool config %+v", cfg.Pool)
 			}
 		})
@@ -221,8 +220,8 @@ func TestLoadPoolValidation(t *testing.T) {
 }
 
 func TestLoadPooledDSNRequiresIdentity(t *testing.T) {
-	for _, dsn := range []string{"postgres://localhost/db", "postgres://loom@localhost", "not-a-dsn", "postgres://loom@localhost/%zz", "postgres://loom@localhost/db?user=other", "postgres://loom@localhost/db?dbname=other", "postgres://loom@localhost/db?service=other"} {
-		path := writeTemp(t, "listen: 127.0.0.1:5433\nbackend:\n  dsn: "+dsn+"\npool:\n  enabled: true\n  allow_unauthenticated_clients: true\n")
+	for _, dsn := range []string{"postgres://localhost/db", "postgres://loom@localhost/db", "postgres://loom@localhost", "not-a-dsn", "postgres://loom:loom@localhost/%zz", "postgres://loom:loom@localhost/db?user=other", "postgres://loom:loom@localhost/db?dbname=other", "postgres://loom:loom@localhost/db?service=other"} {
+		path := writeTemp(t, "listen: 127.0.0.1:5433\nbackend:\n  dsn: "+dsn+"\npool:\n  enabled: true\n")
 		if _, err := config.Load(path); err == nil {
 			t.Fatalf("accepted incomplete identity %q", dsn)
 		}

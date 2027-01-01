@@ -41,7 +41,7 @@ func startProxyWithDialTimeout(t *testing.T, max int, idle, dialTimeout time.Dur
 
 	pool := core.NewPool(postgres.NewDialer(dsn, net.JoinHostPort(parsed.Host, fmt.Sprint(parsed.Port)), 0), core.PoolConfig{MaxSize: max, MaxWait: 10 * time.Second, OperationTimeout: dialTimeout}, logger)
 
-	adapter := postgres.NewAdapter(postgres.AdapterConfig{Pool: pool, AllowUnauthenticatedClients: true, User: parsed.User, Database: parsed.Database, DialTimeout: dialTimeout, Session: core.SessionConfig{IdleInTransactionTimeout: idle}}, logger)
+	adapter := postgres.NewAdapter(postgres.AdapterConfig{Pool: pool, User: parsed.User, Database: parsed.Database, Password: parsed.Password, DialTimeout: dialTimeout, Session: core.SessionConfig{IdleInTransactionTimeout: idle}}, logger)
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -69,7 +69,7 @@ func startProxyWithDialTimeout(t *testing.T, max int, idle, dialTimeout time.Dur
 		}
 	})
 
-	proxy := &url.URL{Scheme: "postgres", Host: listener.Addr().String(), User: url.User(parsed.User), Path: "/" + parsed.Database}
+	proxy := &url.URL{Scheme: "postgres", Host: listener.Addr().String(), User: url.UserPassword(parsed.User, parsed.Password), Path: "/" + parsed.Database}
 
 	query := proxy.Query()
 	query.Set("sslmode", "disable")
@@ -187,6 +187,25 @@ finished:
 	}
 	if time.Since(before) < 400*time.Millisecond {
 		t.Fatal("five queries did not run in three bounded waves")
+	}
+}
+
+func TestPooledClientWrongPasswordRejected(t *testing.T) {
+	proxy, _ := startProxy(t, 2, 0)
+
+	u, err := url.Parse(proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(u.User.Username(), "wrong-integration-password")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	conn, err := pgx.Connect(ctx, u.String())
+	if err == nil {
+		_ = conn.Close(ctx)
+		t.Fatal("pooled proxy accepted a wrong password")
 	}
 }
 

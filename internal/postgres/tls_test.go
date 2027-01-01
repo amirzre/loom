@@ -185,6 +185,9 @@ func TestClientTLSUpgradeAndGSSOrdering(t *testing.T) {
 			if err := fe.Flush(); err != nil {
 				t.Fatal(err)
 			}
+			if err := authenticateTestClient(fe, testPoolPassword); err != nil {
+				t.Fatal(err)
+			}
 
 			for {
 				msg, err := fe.Receive()

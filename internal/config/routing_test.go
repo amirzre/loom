@@ -9,13 +9,12 @@ import (
 
 func TestMultiBackendValidation(t *testing.T) {
 	t.Setenv("PRIMARY_DSN", "postgres://loom:loom@127.0.0.1:5432/loomdev")
-	t.Setenv("REPLICA_DSN", "postgres://reader:reader@127.0.0.1:5433/loomdev")
+	t.Setenv("REPLICA_DSN", "postgres://loom:loom@127.0.0.1:5433/loomdev")
 
 	const head = `
 listen: "127.0.0.1:15432"
 pool:
   enabled: true
-  allow_unauthenticated_clients: true
 `
 
 	const validTargets = `
@@ -64,7 +63,12 @@ backends:
 		"mismatched database": `
 backends:
   - {name: main, role: primary, dsn: "${PRIMARY_DSN}"}
-  - {name: read1, role: replica, dsn: "postgres://reader:reader@127.0.0.1:5433/other"}
+  - {name: read1, role: replica, dsn: "postgres://loom:loom@127.0.0.1:5433/other"}
+`,
+		"mismatched user": `
+backends:
+  - {name: main, role: primary, dsn: "${PRIMARY_DSN}"}
+  - {name: read1, role: replica, dsn: "postgres://reader:reader@127.0.0.1:5433/loomdev"}
 `,
 		"invalid name": `
 backends:

@@ -208,7 +208,7 @@ func TestRoutingPreparedReplayHasAdmissionDeadline(t *testing.T) {
 
 func TestRoutingCapacityWaitUsesPoolBudget(t *testing.T) {
 	adapter, _, replica := routedFixture(t, true)
-	adapter.cfg.DialTimeout = 20 * time.Millisecond
+	adapter.cfg.DialTimeout = 60 * time.Millisecond
 	client := pooledClient(t, adapter)
 
 	first, err := replica.Acquire(context.Background())
@@ -221,7 +221,7 @@ func TestRoutingCapacityWaitUsesPoolBudget(t *testing.T) {
 	}
 
 	go func() {
-		time.Sleep(70 * time.Millisecond)
+		time.Sleep(120 * time.Millisecond)
 		replica.Release(first, nil)
 		replica.Release(second, nil)
 	}()

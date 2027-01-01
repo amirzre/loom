@@ -52,11 +52,11 @@ func startMonitoredProxy(t *testing.T, monitor *core.QueryMonitor) string {
 	t.Cleanup(func() { _ = pool.Close() })
 
 	adapter := postgres.NewAdapter(postgres.AdapterConfig{
-		Pool:                        pool,
-		AllowUnauthenticatedClients: true,
-		User:                        parsed.User,
-		Database:                    parsed.Database,
-		DialTimeout:                 5 * time.Second,
+		Pool:        pool,
+		User:        parsed.User,
+		Database:    parsed.Database,
+		Password:    parsed.Password,
+		DialTimeout: 5 * time.Second,
 	}, logger)
 
 	server := core.NewServer(core.ServerConfig{
@@ -86,7 +86,7 @@ func startMonitoredProxy(t *testing.T, monitor *core.QueryMonitor) string {
 	proxy := url.URL{
 		Scheme: "postgres",
 		Host:   listener.Addr().String(),
-		User:   url.User(parsed.User),
+		User:   url.UserPassword(parsed.User, parsed.Password),
 		Path:   "/" + parsed.Database,
 	}
 	query := proxy.Query()

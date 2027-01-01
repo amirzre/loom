@@ -79,12 +79,12 @@ func startCacheProxy(
 	t.Cleanup(func() { _ = pool.Close() })
 
 	adapter := postgres.NewAdapter(postgres.AdapterConfig{
-		Cache:                       cache,
-		Pool:                        pool,
-		AllowUnauthenticatedClients: true,
-		User:                        parsed.User,
-		Database:                    parsed.Database,
-		DialTimeout:                 5 * time.Second,
+		Cache:       cache,
+		Pool:        pool,
+		User:        parsed.User,
+		Database:    parsed.Database,
+		Password:    parsed.Password,
+		DialTimeout: 5 * time.Second,
 	}, logger)
 
 	records = make(chan core.QueryRecord, 64)
@@ -114,7 +114,7 @@ func startCacheProxy(
 	proxy := url.URL{
 		Scheme: "postgres",
 		Host:   listener.Addr().String(),
-		User:   url.User(parsed.User),
+		User:   url.UserPassword(parsed.User, parsed.Password),
 		Path:   "/" + parsed.Database,
 	}
 	query := proxy.Query()

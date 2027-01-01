@@ -59,7 +59,7 @@ func TestReadinessCLIAuthenticatesAndRejectsBadPrimary(t *testing.T) {
 					"listen: 127.0.0.1:15432\n" +
 					"backends:\n" +
 					"  - {name: main, role: primary, dsn: '${LOOM_READINESS_DSN}'}\n" +
-					"pool: {enabled: true, allow_unauthenticated_clients: true}\n"
+					"pool: {enabled: true}\n"
 			}
 
 			p := filepath.Join(t.TempDir(), "probe.yaml")

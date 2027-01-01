@@ -31,11 +31,11 @@ func TestRunCommands(t *testing.T) {
 func TestCommandsValidatePoolAndDrainListenFailure(t *testing.T) {
 	for _, pooled := range []bool{false, true} {
 		name := "direct"
-		content := "listen: '['\nbackend:\n  dsn: postgres://loom@localhost/loomdev\n"
+		content := "listen: '['\nbackend:\n  dsn: postgres://loom:loom@localhost/loomdev\n"
 
 		if pooled {
 			name = "pooled"
-			content += "pool:\n  enabled: true\n  allow_unauthenticated_clients: true\n"
+			content += "pool:\n  enabled: true\n"
 		}
 
 		t.Run(name, func(t *testing.T) {

@@ -121,7 +121,7 @@ func startTLSProxy(
 		cfg.Pool = pool
 		cfg.User = parsed.User
 		cfg.Database = parsed.Database
-		cfg.AllowUnauthenticatedClients = true
+		cfg.Password = parsed.Password
 	}
 
 	if configure != nil {

@@ -199,13 +199,13 @@ func pooledFixture(t *testing.T, max int, idle time.Duration) (*Adapter, *wirePo
 	})
 
 	a := NewAdapter(AdapterConfig{
-		Pool:                        pool,
-		AllowUnauthenticatedClients: true,
-		User:                        "loom",
-		Database:                    "loomdev",
-		MaxMessageSize:              1024 * 1024,
-		DialTimeout:                 time.Second,
-		Session:                     core.SessionConfig{IdleInTransactionTimeout: idle},
+		Pool:           pool,
+		User:           "loom",
+		Database:       "loomdev",
+		Password:       testPoolPassword,
+		MaxMessageSize: 1024 * 1024,
+		DialTimeout:    time.Second,
+		Session:        core.SessionConfig{IdleInTransactionTimeout: idle},
 	}, logger)
 
 	return a, w, pool
@@ -267,6 +267,9 @@ func pooledClientObserved(t *testing.T, a *Adapter, observe func(core.QueryRecor
 		Parameters:      map[string]string{"user": "loom", "database": "loomdev"},
 	})
 	if err := c.fe.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := authenticateTestClient(c.fe, testPoolPassword); err != nil {
 		t.Fatal(err)
 	}
 
@@ -491,15 +494,17 @@ func TestPoolingFlushAndMultiStatementPipeline(t *testing.T) {
 	}
 }
 
-func TestAdapterPooledAuthRequiresExplicitOptOut(t *testing.T) {
+func TestAdapterPooledRequiresIdentityAndPassword(t *testing.T) {
 	logger := logging.New(logging.Config{Level: "error"})
 	pool := core.NewPool(&wirePool{}, core.PoolConfig{}, logger)
 	defer pool.Close()
 
 	for _, cfg := range []AdapterConfig{
 		{Pool: pool},
-		{Pool: pool, AllowUnauthenticatedClients: true},
-		{MaxMessageSize: -1},
+		{Pool: pool, User: "loom", Database: "loomdev"},
+		{Pool: pool, User: "loom", Password: testPoolPassword},
+		{Pool: pool, Database: "loomdev", Password: testPoolPassword},
+		{Pool: pool, User: "loom", Database: "loomdev", Password: testPoolPassword, MaxMessageSize: -1},
 	} {
 		func() {
 			defer func() {
@@ -509,6 +514,42 @@ func TestAdapterPooledAuthRequiresExplicitOptOut(t *testing.T) {
 			}()
 			NewAdapter(cfg, logger)
 		}()
+	}
+}
+
+func TestAdapterPooledRejectsWrongPassword(t *testing.T) {
+	a, w, _ := pooledFixture(t, 1, 0)
+	client, server := net.Pipe()
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		defer server.Close()
+		session, err := a.Accept(ctx, server)
+		if err == nil {
+			_ = session.Close()
+		}
+		done <- err
+	}()
+
+	fe := pgproto3.NewFrontend(client, client)
+	fe.Send(&pgproto3.StartupMessage{
+		ProtocolVersion: pgproto3.ProtocolVersionNumber,
+		Parameters:      map[string]string{"user": "loom", "database": "loomdev"},
+	})
+	if err := fe.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := authenticateTestClient(fe, "wrong-password"); err == nil {
+		t.Fatal("wrong password was accepted")
+	}
+	if err := <-done; err == nil {
+		t.Fatal("adapter accepted wrong password")
+	}
+	if w.dials.Load() != 0 {
+		t.Fatalf("wrong password dialed %d backends", w.dials.Load())
 	}
 }
 

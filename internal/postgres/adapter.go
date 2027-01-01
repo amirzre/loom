@@ -16,7 +16,7 @@ import (
 
 const defaultMaxMessageSize = 256 * 1024 * 1024
 
-// AdapterConfig configures direct authenticated relay or explicit transaction pooling.
+// AdapterConfig configures direct authenticated relay or client-authenticated transaction pooling.
 type AdapterConfig struct {
 	// Cache enables explicitly allowlisted pooled result reuse. Nil disables it.
 	Cache *ResultCache
@@ -52,12 +52,12 @@ type AdapterConfig struct {
 	DialTimeout time.Duration
 	// Pool enables transaction pooling when non-nil.
 	Pool *core.Pool
-	// AllowUnauthenticatedClients explicitly opts out of client authentication in
-	// pooled mode. False is the safe default. Backend DSN authentication still occurs.
-	AllowUnauthenticatedClients bool
 	// User and Database restrict pooled clients to the configured DSN identity.
 	User     string
 	Database string
+	// Password is the password clients must present for the configured pooled
+	// identity. It is verified with SCRAM-SHA-256 before a backend lease is issued.
+	Password string
 	// Session holds the idle-in-transaction timeout.
 	Session core.SessionConfig
 	// DialBackend replaces TCP dialing for deterministic protocol tests. Nil uses BackendAddr.
@@ -78,8 +78,8 @@ func NewAdapter(cfg AdapterConfig, log *slog.Logger) *Adapter {
 	if cfg.MaxMessageSize < 0 || cfg.DialTimeout < 0 || cfg.Session.IdleInTransactionTimeout < 0 {
 		panic("postgres: invalid adapter limits")
 	}
-	if cfg.Pool != nil && (!cfg.AllowUnauthenticatedClients || cfg.User == "" || cfg.Database == "") {
-		panic("postgres: pooling requires explicit client auth opt-out and fixed identity")
+	if cfg.Pool != nil && (cfg.User == "" || cfg.Database == "" || cfg.Password == "") {
+		panic("postgres: pooling requires a fixed identity and client password")
 	}
 	if (cfg.Router != nil || cfg.Cache != nil) && cfg.Pool == nil {
 		panic("postgres: routing and caching require pooling")
@@ -105,7 +105,7 @@ func NewAdapter(cfg AdapterConfig, log *slog.Logger) *Adapter {
 }
 
 // Accept performs startup, preserving backend authentication in direct mode.
-// Pooled mode enforces the explicit opt-out and fixed user/database restrictions.
+// Pooled mode authenticates clients as the configured identity before leasing a backend.
 func (a *Adapter) Accept(ctx context.Context, client net.Conn) (core.AdapterSession, error) {
 	handshakeCtx, cancel := context.WithTimeout(ctx, a.cfg.DialTimeout)
 	defer cancel()
@@ -134,6 +134,7 @@ func (a *Adapter) Accept(ctx context.Context, client net.Conn) (core.AdapterSess
 	}
 	if a.cfg.Pool != nil {
 		if err := a.validateStartup(startup); err != nil {
+			a.cfg.Metrics.Counter("loom_auth_failures_total").With("client").Add(1)
 			cb.Send(&pgproto3.ErrorResponse{
 				Severity: "FATAL",
 				Code:     "28000",
@@ -141,6 +142,21 @@ func (a *Adapter) Accept(ctx context.Context, client net.Conn) (core.AdapterSess
 			})
 			_ = cb.Flush()
 			return nil, err
+		}
+
+		if err := authenticateClient(cb, a.cfg.Password); err != nil {
+			a.cfg.Metrics.Counter("loom_auth_failures_total").With("client").Add(1)
+			a.log.Warn("pooled client authentication failed")
+			cb.Send(&pgproto3.ErrorResponse{
+				Severity: "FATAL",
+				Code:     "28P01",
+				Message:  "password authentication failed",
+			})
+			_ = cb.Flush()
+			return nil, fmt.Errorf("postgres: pooled client authentication failed: %w", err)
+		}
+		if err := cb.SetAuthType(pgproto3.AuthTypeOk); err != nil {
+			return nil, fmt.Errorf("postgres: pooled auth type: %w", err)
 		}
 
 		s.lease = core.NewSession(a.cfg.Pool, a.cfg.Session, a.log)

@@ -72,6 +72,7 @@ func validateRouting(c *Config) error {
 	names := make(map[string]bool, len(c.Backends))
 	addresses := make(map[string]bool, len(c.Backends))
 	database := ""
+	username := ""
 	primaries := 0
 
 	for _, target := range c.Backends {
@@ -95,7 +96,7 @@ func validateRouting(c *Config) error {
 			strings.Trim(u.Path, "/") == "" {
 			return fmt.Errorf(`"backends": target %q requires a postgres URL with host, user, and database`, target.Name)
 		}
-		for _, key := range []string{"user", "dbname", "database", "host", "port", "service", "servicefile"} {
+		for _, key := range []string{"user", "password", "passfile", "dbname", "database", "host", "port", "service", "servicefile"} {
 			if u.Query().Has(key) {
 				return fmt.Errorf(`"backends": target %q must not override identity or address through query parameters`, target.Name)
 			}
@@ -114,6 +115,11 @@ func validateRouting(c *Config) error {
 			database = u.Path
 		} else if database != u.Path {
 			return fmt.Errorf(`"backends": all targets must use the same database`)
+		}
+		if username == "" {
+			username = u.User.Username()
+		} else if username != u.User.Username() {
+			return fmt.Errorf(`"backends": all targets must use the same user`)
 		}
 	}
 

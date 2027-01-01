@@ -63,7 +63,6 @@ backends:
   - {name: main, role: primary, dsn: "postgres://loom:loom@localhost:5432/loomdev"}
 pool:
   enabled: true
-  allow_unauthenticated_clients: true
   max_size: %d
 routing:
   no_healthy_replicas: %s

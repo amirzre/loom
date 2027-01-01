@@ -191,9 +191,6 @@ func restartOnlyChanges(current, next *config.Config) []string {
 	changed("log.format", effectiveFormat(current.Log.Format) != effectiveFormat(next.Log.Format))
 	changed("proxy", !reflect.DeepEqual(current.Proxy, next.Proxy))
 	changed("pool.enabled", current.Pool.Enabled != next.Pool.Enabled)
-	changed("pool.allow_unauthenticated_clients",
-		current.Pool.AllowUnauthenticatedClients != next.Pool.AllowUnauthenticatedClients,
-	)
 	changed("pool.max_wait", current.Pool.MaxWait != next.Pool.MaxWait)
 	changed("pool.max_waiters", current.Pool.MaxWaiters != next.Pool.MaxWaiters)
 	changed("pool.idle_in_transaction_timeout",

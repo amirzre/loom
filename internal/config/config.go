@@ -140,9 +140,6 @@ type LogConfig struct {
 type PoolConfig struct {
 	// Enabled enables transaction pooling; false preserves backend-authenticated relay.
 	Enabled bool `yaml:"enabled"`
-	// AllowUnauthenticatedClients explicitly disables client auth for pooled mode.
-	// False is the default; enabling pooling without this opt-out is rejected.
-	AllowUnauthenticatedClients bool `yaml:"allow_unauthenticated_clients"`
 	// MaxSize bounds established and dialing connections; zero defaults to 10.
 	MaxSize int `yaml:"max_size"`
 	// MaxWait bounds an acquisition. Zero rejects immediately if exhausted.
@@ -485,22 +482,21 @@ func validate(cfg *Config) error {
 		errs = append(errs, `"pool.idle_in_transaction_timeout" must not be negative`)
 	}
 	if cfg.Pool.Enabled {
-		if !cfg.Pool.AllowUnauthenticatedClients {
-			errs = append(errs,
-				`"pool.enabled" requires explicit `+
-					`"pool.allow_unauthenticated_clients: true" until client authentication is available`,
-			)
+		u, err := url.Parse(string(cfg.PrimaryBackend().DSN))
+		valid := err == nil &&
+			(u.Scheme == "postgres" || u.Scheme == "postgresql") &&
+			u.Hostname() != "" &&
+			u.User.Username() != "" &&
+			strings.Trim(u.Path, "/") != ""
+		if valid {
+			password, _ := u.User.Password()
+			valid = password != ""
 		}
 
-		u, err := url.Parse(string(cfg.PrimaryBackend().DSN))
-		if err != nil ||
-			u.Scheme != "postgres" && u.Scheme != "postgresql" ||
-			u.Hostname() == "" ||
-			u.User.Username() == "" ||
-			strings.Trim(u.Path, "/") == "" {
-			errs = append(errs, `"backend.dsn" must be a postgres URL with host, user, and database for pooling`)
+		if !valid {
+			errs = append(errs, `"backend.dsn" must be a postgres URL with host, user, password, and database for pooling`)
 		} else {
-			for _, key := range []string{"user", "dbname", "database", "host", "port", "service", "servicefile"} {
+			for _, key := range []string{"user", "password", "passfile", "dbname", "database", "host", "port", "service", "servicefile"} {
 				if u.Query().Has(key) {
 					errs = append(errs, `"backend.dsn" must not override pooled identity/address through query parameters`)
 					break

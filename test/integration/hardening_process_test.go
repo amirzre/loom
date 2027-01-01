@@ -54,7 +54,7 @@ func startHardeningProcess(t *testing.T, extra string) *hardeningProcess {
 			"backend:\n  dsn: '${LOOM_HARDENING_DSN}'\n"+
 			"log: {level: info, format: json}\n"+
 			"proxy: {dial_timeout: 1s, shutdown_timeout: 200ms}\n"+
-			"pool: {enabled: true, allow_unauthenticated_clients: true, max_size: 2, max_wait: 1s}\n"+
+			"pool: {enabled: true, max_size: 2, max_wait: 1s}\n"+
 			"%s",
 		addr,
 		extra,

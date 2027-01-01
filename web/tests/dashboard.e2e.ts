@@ -4,7 +4,7 @@ import { Client } from 'pg';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 const token = 'loom-browser-test-token';
-const dsn = 'postgres://loom@127.0.0.1:15432/loomdev?sslmode=disable';
+const dsn = 'postgres://loom:loom@127.0.0.1:15432/loomdev?sslmode=disable';
 
 async function traffic(): Promise<void> {
   const client = new Client({ connectionString: dsn });

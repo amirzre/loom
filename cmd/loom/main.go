@@ -288,13 +288,18 @@ func cmdRun(args []string) int {
 			)
 		}
 
-		adapterCfg.AllowUnauthenticatedClients = cfg.Pool.AllowUnauthenticatedClients
+		password, passwordOK := identity.User.Password()
+		if !passwordOK || password == "" {
+			logger.Error("pooled backend DSN requires a password for client authentication")
+			return 1
+		}
 		adapterCfg.User = identity.User.Username()
 		adapterCfg.Database = identity.Path[1:]
+		adapterCfg.Password = password
 		adapterCfg.Session = core.SessionConfig{
 			IdleInTransactionTimeout: cfg.Pool.IdleInTransactionTimeout.Duration,
 		}
-		logger.Warn("pooled client authentication explicitly disabled",
+		logger.Info("pooled client authentication enabled",
 			"user", adapterCfg.User,
 			"database", adapterCfg.Database,
 		)

@@ -99,11 +99,11 @@ func startCompatibilityRoutingProxy(t *testing.T) (string, <-chan core.QueryReco
 
 	adapter := postgres.NewAdapter(
 		postgres.AdapterConfig{
-			Router:                      router,
-			Pool:                        targets[0].Pool,
-			AllowUnauthenticatedClients: true,
-			User:                        primaryParsed.User,
-			Database:                    primaryParsed.Database,
+			Router:   router,
+			Pool:     targets[0].Pool,
+			User:     primaryParsed.User,
+			Database: primaryParsed.Database,
+			Password: primaryParsed.Password,
 		},
 		logger,
 	)
@@ -137,7 +137,7 @@ func startCompatibilityRoutingProxy(t *testing.T) (string, <-chan core.QueryReco
 	proxy := url.URL{
 		Scheme:   "postgres",
 		Host:     listener.Addr().String(),
-		User:     url.User(primaryParsed.User),
+		User:     url.UserPassword(primaryParsed.User, primaryParsed.Password),
 		Path:     "/" + primaryParsed.Database,
 		RawQuery: "sslmode=disable",
 	}
